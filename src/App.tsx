@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { motion, useMotionValue, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { ChemicalEditor, ChemicalEditorHandle } from './components/ChemicalEditor';
 import { ResultsReport } from './components/ResultsReport';
 import { LandingIntro } from './components/LandingIntro';
+import { ExplorationHub } from './components/ExplorationHub';
+import { QsarWorkspace } from './components/QsarWorkspace';
 import { MolecularBackdrop } from './components/MolecularBackdrop';
 import { MoleculeAnalysis, AnalysisResponse, CompoundPreset, ValidationReport } from './types';
 import {
@@ -20,8 +22,11 @@ import {
 
 const GLASS_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
+type AppView = 'landing' | 'exploration' | 'adme' | 'qsar';
+
 export default function App() {
-  const [showLanding, setShowLanding] = useState<boolean>(true);
+  const [currentView, setCurrentView] = useState<AppView>('landing');
+  const showLanding = currentView !== 'adme';
   const [workspaceScrollProgress, setWorkspaceScrollProgress] = useState<number>(0);
   const [activeSection, setActiveSection] = useState<'workspace' | 'results'>('workspace');
   const [isMidTransition, setIsMidTransition] = useState<boolean>(false);
@@ -143,10 +148,12 @@ export default function App() {
     };
   }, [showLanding, prefersReduced, results]);
 
-  const handleEnterWorkspace = () => {
-    setShowLanding(false);
-    setActiveSection('workspace');
-    lastSettledSectionRef.current = 'workspace';
+  const navigateTo = (view: AppView) => {
+    setCurrentView(view);
+    if (view === 'adme') {
+      setActiveSection('workspace');
+      lastSettledSectionRef.current = 'workspace';
+    }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -365,12 +372,69 @@ export default function App() {
     }
   };
 
-  if (showLanding) {
-    return <LandingIntro onGetStarted={handleEnterWorkspace} />;
+  if (currentView === 'landing') {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="landing"
+          initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -16, scale: 0.985 }}
+          transition={{ duration: 0.34, ease: GLASS_EASE }}
+        >
+          <LandingIntro onGetStarted={() => navigateTo('exploration')} />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  if (currentView === 'exploration') {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="exploration"
+          initial={prefersReduced ? false : { opacity: 0, y: 20, scale: 0.982 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -14, scale: 0.988 }}
+          transition={{ duration: 0.38, ease: GLASS_EASE }}
+        >
+          <ExplorationHub
+            onSelectAdme={() => navigateTo('adme')}
+            onSelectQsar={() => navigateTo('qsar')}
+            onBackHome={() => navigateTo('landing')}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  if (currentView === 'qsar') {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="qsar"
+          initial={prefersReduced ? false : { opacity: 0, y: 18, scale: 0.986 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -12 }}
+          transition={{ duration: 0.36, ease: GLASS_EASE }}
+        >
+          <QsarWorkspace
+            onBackExploration={() => navigateTo('exploration')}
+            onBackHome={() => navigateTo('landing')}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
   }
 
   return (
-    <div className="relative h-dvh flex flex-col overflow-hidden text-[#0f2438] font-sans print-shell">
+    <motion.div
+      key="adme"
+      initial={prefersReduced ? false : { opacity: 0, y: 16, scale: 0.988 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.36, ease: GLASS_EASE }}
+      className="relative h-dvh flex flex-col overflow-hidden text-[#0f2438] font-sans print-shell"
+    >
       <MolecularBackdrop variant="workspace" scrollProgress={workspaceScrollProgress} />
 
       {/* Top Sticky Header */}
@@ -380,7 +444,7 @@ export default function App() {
           <div className="flex items-baseline gap-3.5 min-w-0">
             <button
               type="button"
-              onClick={() => setShowLanding(true)}
+              onClick={() => navigateTo('landing')}
               className="text-[18px] font-bold tracking-tight text-[#0c2235] hover:text-[#0d7a7f] transition-colors font-sans cursor-pointer whitespace-nowrap"
               title="Return to MOLECULARIS Introduction"
             >
@@ -963,6 +1027,6 @@ export default function App() {
           </div>
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }
