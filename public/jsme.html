@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>JSME Molecular Editor</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #FFFFFF;
+      font-family: Arial, Helvetica, sans-serif;
+      touch-action: none;
+      overscroll-behavior: none;
+    }
+    #jsme_container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+    }
+  </style>
+  <script type="text/javascript">
+    var initialized = false;
+    var pendingSmilesToLoad = null;
+    var MIN_ZOOM = 0.4;
+    var MAX_ZOOM = 3.0;
+    var ZOOM_STEP = 0.2;
+
+    function clampZoom(scale) {
+      var rounded = Math.round(scale * 100) / 100;
+      return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rounded));
+    }
+
+    function reportZoom() {
+      if (!window.jsmeApplet || typeof window.jsmeApplet.getMolecularAreaScale !== 'function') return;
+      try {
+        var current = window.jsmeApplet.getMolecularAreaScale();
+        window.parent.postMessage({ type: 'JSME_ZOOM_CHANGED', scale: clampZoom(current || 1) }, '*');
+      } catch (e) {}
+    }
+
+    function setCanvasZoom(targetScale) {
+      if (!window.jsmeApplet || typeof window.jsmeApplet.setMolecularAreaScale !== 'function') return;
+      try {
+        var next = clampZoom(targetScale);
+        window.jsmeApplet.setMolecularAreaScale(next);
+        if (typeof window.jsmeApplet.setMenuScale === 'function') {
+          window.jsmeApplet.setMenuScale(1);
+        }
+        reportZoom();
+      } catch (e) {
+        console.error('Error setting JSME molecular area scale:', e);
+      }
+    }
+
+    function applyLoadSmiles(rawInput) {
+      if (!rawInput || !window.jsmeApplet) return;
+      var value = String(rawInput).trim();
+      if (!value) return;
+      // If single-line SMILES with trailing compound name, extract the SMILES token
+      if (value.indexOf('\n') === -1 && /\s/.test(value)) {
+        value = value.split(/\s+/)[0];
+      }
+      try {
+        window.jsmeApplet.readGenericMolecularInput(value);
+        var updatedSmiles = '';
+        try {
+          updatedSmiles = window.jsmeApplet.smiles() || value;
+        } catch (e) {
+          updatedSmiles = value;
+        }
+        window.parent.postMessage({ type: 'JSME_STRUCTURE_CHANGED', smiles: updatedSmiles }, '*');
+      } catch (err) {
+        console.error('Error loading smiles into JSME:', err);
+      }
+    }
+
+    function initApplet() {
+      if (initialized) return;
+      if (typeof JSApplet === 'undefined' || !JSApplet.JSME) return;
+
+      var container = document.getElementById('jsme_container');
+      if (!container || container.clientWidth < 10 || container.clientHeight < 10) {
+        return;
+      }
+
+      try {
+        // nozoomgui locks all toolbars/menus at 1x while keeping canvas molecular zoom active
+        window.jsmeApplet = new JSApplet.JSME("jsme_container", "100%", "100%", {
+          options: "query,hydrogens,newLook,removeHs,nozoomgui"
+        });
+        initialized = true;
+
+        if (typeof window.jsmeApplet.setMenuScale === 'function') {
+          window.jsmeApplet.setMenuScale(1);
+        }
+
+        window.jsmeApplet.setCallBack("AfterStructureModified", function() {
+          try {
+            var smiles = window.jsmeApplet.smiles() || '';
+            window.parent.postMessage({ type: 'JSME_STRUCTURE_CHANGED', smiles: smiles }, '*');
+          } catch (e) {
+            console.error('JSME callback error:', e);
+          }
+        });
+
+        window.parent.postMessage({ type: 'JSME_READY' }, '*');
+        reportZoom();
+
+        if (pendingSmilesToLoad) {
+          var queued = pendingSmilesToLoad;
+          pendingSmilesToLoad = null;
+          setTimeout(function() {
+            applyLoadSmiles(queued);
+          }, 60);
+        }
+      } catch (e) {
+        console.error('Error initializing JSME applet:', e);
+      }
+    }
+
+    // Called automatically by JSME GWT runtime
+    window.jsmeOnLoad = function() {
+      initApplet();
+    };
+
+    // Fallback polling in case jsmeOnLoad fired earlier or container size settled asynchronously
+    var checkTimer = setInterval(function() {
+      if (typeof JSApplet !== 'undefined' && JSApplet.JSME) {
+        initApplet();
+        if (initialized) clearInterval(checkTimer);
+      }
+    }, 150);
+
+    setTimeout(function() {
+      clearInterval(checkTimer);
+    }, 15000);
+
+    window.addEventListener('resize', function() {
+      if (window.jsmeApplet && typeof window.jsmeApplet.repaint === 'function') {
+        try {
+          window.jsmeApplet.repaint();
+        } catch (e) {}
+      }
+    });
+
+    // Prevent accidental webpage/toolbar zooming while keeping mouse-wheel canvas zoom responsive
+    window.addEventListener('wheel', function(event) {
+      var container = document.getElementById('jsme_container');
+      var inDrawingCanvas = false;
+      if (container) {
+        var rect = container.getBoundingClientRect();
+        var x = event.clientX - rect.left;
+        var y = event.clientY - rect.top;
+        // JSME top toolbar ~54px, left toolbar ~30px, bottom bar ~26px
+        inDrawingCanvas = x > 32 && y > 56 && x < rect.width - 4 && y < rect.height - 26;
+      }
+
+      // Always prevent accidental browser/trackpad pinch zoom inside iframe
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        if (inDrawingCanvas && window.jsmeApplet && typeof window.jsmeApplet.getMolecularAreaScale === 'function') {
+          var current = window.jsmeApplet.getMolecularAreaScale() || 1;
+          var factor = event.deltaY < 0 ? 1.08 : 0.92;
+          setCanvasZoom(current * factor);
+        }
+        return;
+      }
+
+      if (inDrawingCanvas) {
+        // Keep wheel zoom scoped to the drawing canvas without scrolling the parent page
+        event.preventDefault();
+        var beforeScale = window.jsmeApplet && typeof window.jsmeApplet.getMolecularAreaScale === 'function'
+          ? window.jsmeApplet.getMolecularAreaScale()
+          : 1;
+        setTimeout(function() {
+          if (!window.jsmeApplet || typeof window.jsmeApplet.getMolecularAreaScale !== 'function') return;
+          var afterScale = window.jsmeApplet.getMolecularAreaScale();
+          // Ensure menu scale never drifts
+          if (typeof window.jsmeApplet.setMenuScale === 'function') {
+            window.jsmeApplet.setMenuScale(1);
+          }
+          // Fallback in browsers where legacy mousewheel didn't fire for wheel
+          if (Math.abs(afterScale - beforeScale) < 0.0001 && Math.abs(event.deltaY) > 0) {
+            var step = event.deltaY < 0 ? 1.1 : 0.9;
+            setCanvasZoom(beforeScale * step);
+          } else {
+            reportZoom();
+          }
+        }, 25);
+      }
+    }, { passive: false });
+
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach(function(evtName) {
+      window.addEventListener(evtName, function(e) { e.preventDefault(); }, { passive: false });
+    });
+
+    window.addEventListener('message', function(event) {
+      var data = event.data;
+      if (!data || !data.type) return;
+
+      if (data.type === 'PING_READY') {
+        if (initialized && window.jsmeApplet) {
+          window.parent.postMessage({ type: 'JSME_READY' }, '*');
+          reportZoom();
+        } else {
+          initApplet();
+        }
+        return;
+      }
+
+      if (!window.jsmeApplet) {
+        if (data.type === 'LOAD_SMILES' && data.smiles) {
+          pendingSmilesToLoad = data.smiles;
+        }
+        return;
+      }
+
+      if (data.type === 'GET_SMILES') {
+        try {
+          var smiles = window.jsmeApplet.smiles() || '';
+          window.parent.postMessage({ type: 'SMILES_RESPONSE', smiles: smiles, requestId: data.requestId }, '*');
+        } catch (err) {
+          console.error('Error getting smiles from JSME:', err);
+        }
+      } else if (data.type === 'LOAD_SMILES') {
+        if (data.smiles) {
+          applyLoadSmiles(data.smiles);
+        }
+      } else if (data.type === 'CLEAR') {
+        try {
+          window.jsmeApplet.reset();
+          setCanvasZoom(1.0);
+          window.parent.postMessage({ type: 'JSME_STRUCTURE_CHANGED', smiles: '' }, '*');
+        } catch (err) {
+          console.error('Error clearing JSME:', err);
+        }
+      } else if (data.type === 'ZOOM_IN') {
+        var curIn = window.jsmeApplet.getMolecularAreaScale ? (window.jsmeApplet.getMolecularAreaScale() || 1) : 1;
+        setCanvasZoom(curIn + ZOOM_STEP);
+      } else if (data.type === 'ZOOM_OUT') {
+        var curOut = window.jsmeApplet.getMolecularAreaScale ? (window.jsmeApplet.getMolecularAreaScale() || 1) : 1;
+        setCanvasZoom(curOut - ZOOM_STEP);
+      } else if (data.type === 'ZOOM_RESET') {
+        setCanvasZoom(1.0);
+      }
+    });
+  </script>
+  <script type="text/javascript" src="/jsme/jsme.nocache.js"></script>
+</head>
+<body>
+  <div id="jsme_container"></div>
+</body>
+</html>

@@ -1,0 +1,216 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+:root {
+  --mol-bg-base: #d8edf3;
+  --mol-glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(242, 250, 252, 0.64) 60%, rgba(234, 248, 250, 0.68) 100%);
+  --mol-glass-bg-strong: rgba(249, 253, 254, 0.90);
+  --mol-glass-toolbar: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(235, 248, 251, 0.56) 100%);
+  --mol-glass-header: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(240, 250, 252, 0.72) 100%);
+  --mol-glass-scope: linear-gradient(135deg, rgba(241, 250, 252, 0.76) 0%, rgba(226, 246, 249, 0.64) 55%, rgba(235, 250, 248, 0.72) 100%);
+  --mol-glass-border: rgba(154, 204, 218, 0.68);
+  --mol-glass-border-strong: rgba(132, 188, 204, 0.82);
+  --mol-glass-highlight: rgba(255, 255, 255, 0.97);
+  --mol-glass-shadow:
+    0 14px 36px -10px rgba(14, 68, 86, 0.16),
+    0 4px 12px -2px rgba(14, 68, 86, 0.06);
+  --mol-text-primary: #0c2235;
+  --mol-text-secondary: #2e4b5f;
+  --mol-text-muted: #537083;
+  --mol-accent-teal: #0d7a7f;
+  --mol-accent-teal-hover: #095e62;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@layer base {
+  *, *::before, *::after {
+    font-variant-numeric: normal;
+  }
+
+  html {
+    background-color: var(--mol-bg-base);
+    color: var(--mol-text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    touch-action: pan-x pan-y;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background-color: transparent;
+    color: var(--mol-text-primary);
+    font-family: var(--font-sans);
+    font-variant-numeric: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: pan-x pan-y;
+    overscroll-behavior: none;
+  }
+}
+
+/* Unified sans display stack aligned with Molecular Input typography */
+.font-sf-display {
+  font-family: var(--font-sans);
+}
+
+/* Icy Aqua Liquid Glass Surfaces matching reference */
+.glass-panel {
+  background: var(--mol-glass-bg);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  border: 1px solid var(--mol-glass-border);
+  box-shadow: inset 0 1px 0 var(--mol-glass-highlight), var(--mol-glass-shadow);
+  transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.glass-panel-strong {
+  background: var(--mol-glass-bg-strong);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--mol-glass-border-strong);
+  box-shadow: inset 0 1px 0 var(--mol-glass-highlight), 0 18px 42px -12px rgba(14, 62, 78, 0.20);
+  transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.glass-scope-banner {
+  background: var(--mol-glass-scope);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(145, 202, 214, 0.76);
+  box-shadow: inset 0 1px 0 var(--mol-glass-highlight), 0 8px 22px -8px rgba(14, 78, 96, 0.14);
+}
+
+.glass-header-bar {
+  background: var(--mol-glass-header);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  box-shadow: 0 2px 14px -4px rgba(14, 68, 86, 0.08);
+}
+
+.glass-toolbar {
+  background: var(--mol-glass-toolbar);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.glass-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(242, 250, 252, 0.86) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(158, 204, 218, 0.82);
+  color: #122d42;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 2px 6px rgba(14, 68, 86, 0.07);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.glass-btn:hover {
+  background: #ffffff;
+  border-color: rgba(114, 178, 196, 0.96);
+  color: #0c2235;
+}
+
+.glass-btn-teal {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(240, 250, 251, 0.88) 100%);
+  border: 1px solid rgba(64, 152, 156, 0.58);
+  color: #0c6b70;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 2px 6px rgba(13, 122, 127, 0.09);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.glass-btn-teal:hover {
+  background: #eef9fa;
+  border-color: rgba(13, 122, 127, 0.85);
+  color: #095256;
+}
+
+.glass-cta-pill {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, rgba(224, 245, 248, 0.85) 55%, rgba(212, 242, 239, 0.88) 100%);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -2px 6px rgba(13, 122, 127, 0.16),
+    0 12px 28px -8px rgba(14, 82, 95, 0.24);
+}
+
+/* Custom scrollbars for compact scientific tables */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(130, 175, 188, 0.48);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(86, 138, 154, 0.68);
+}
+
+/* Print Stylesheet for Official PDF Reports */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-shell,
+  .print-scroll-reset {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+    scroll-snap-type: none !important;
+  }
+
+  html, body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+
+  .glass-panel,
+  .glass-panel-strong,
+  .glass-header-bar,
+  .glass-toolbar,
+  .glass-scope-banner {
+    background: #FFFFFF !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+
+  .print-visible {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .border {
+    border-color: #CCCCCC !important;
+  }
+
+  /* Force background colors to print in browsers */
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  @page {
+    margin: 1cm;
+    size: A4 portrait;
+  }
+}

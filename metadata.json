@@ -1,0 +1,6 @@
+{
+  "name": "MOLECULARIS - Molecular Analysis & ADME Platform",
+  "description": "Scientific molecular analysis platform for physicochemical descriptors, lipophilicity, water solubility, pharmacokinetics, drug-likeness, bioavailability radar, and BOILED-Egg modeling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
