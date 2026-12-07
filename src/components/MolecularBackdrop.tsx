@@ -1,22 +1,51 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import type { MotionValue } from 'motion/react';
 
 interface MolecularBackdropProps {
   scrollProgress?: number;
+  scrollMotion?: MotionValue<number>;
   variant?: 'landing' | 'workspace';
 }
 
-export const MolecularBackdrop: React.FC<MolecularBackdropProps> = ({
+export const MolecularBackdrop: React.FC<MolecularBackdropProps> = React.memo(({
   scrollProgress = 0,
+  scrollMotion,
   variant = 'workspace',
 }) => {
   const isLanding = variant === 'landing';
-  const parallaxShiftY = isLanding ? scrollProgress * -42 : scrollProgress * -18;
-  const parallaxScale = isLanding ? 1 + scrollProgress * 0.08 : 1 + scrollProgress * 0.018;
+  const ambientLayerRef = useRef<HTMLDivElement>(null);
+  const svgLayerRef = useRef<SVGSVGElement>(null);
+
+  useEffect(() => {
+    if (!scrollMotion) return;
+
+    const applyParallax = (progress: number) => {
+      const shiftY = isLanding ? progress * -42 : progress * -18;
+      const ambientScale = isLanding ? 1 + progress * 0.08 : 1 + progress * 0.018;
+      const svgScale = 1 + progress * (isLanding ? 0.14 : 0.03);
+
+      if (ambientLayerRef.current) {
+        ambientLayerRef.current.style.transform = `translate3d(0, ${shiftY * 0.5}px, 0) scale(${ambientScale})`;
+      }
+      if (svgLayerRef.current) {
+        svgLayerRef.current.style.transform = `translate3d(0, ${shiftY}px, 0) scale(${svgScale})`;
+      }
+    };
+
+    applyParallax(scrollMotion.get());
+    const unsubscribe = scrollMotion.on('change', applyParallax);
+    return () => unsubscribe();
+  }, [scrollMotion, isLanding]);
+
+  const effectiveProgress = scrollMotion ? 0 : scrollProgress;
+  const parallaxShiftY = isLanding ? effectiveProgress * -42 : effectiveProgress * -18;
+  const parallaxScale = isLanding ? 1 + effectiveProgress * 0.08 : 1 + effectiveProgress * 0.018;
 
   return (
     <div
       aria-hidden="true"
       className="no-print fixed inset-0 z-0 overflow-hidden pointer-events-none select-none transition-opacity duration-300"
+      style={{ contain: 'strict', transform: 'translateZ(0)' }}
     >
       {/* Base Ambient Rich Icy-Blue / Aqua / Greenish-Blue Gradient */}
       <div
@@ -25,9 +54,11 @@ export const MolecularBackdrop: React.FC<MolecularBackdropProps> = ({
 
       {/* Soft Aqua / Mint / Light Greenish-Blue Ambient Depth Layer */}
       <div
-        className="absolute inset-0 transition-transform duration-150 ease-out"
+        ref={ambientLayerRef}
+        className={`absolute inset-0 will-change-transform ${scrollMotion ? '' : 'transition-transform duration-150 ease-out'}`}
         style={{
           transform: `translate3d(0, ${parallaxShiftY * 0.5}px, 0) scale(${parallaxScale})`,
+          contain: 'layout style',
         }}
       >
         {/* Top-left icy sky-blue glow */}
@@ -57,13 +88,14 @@ export const MolecularBackdrop: React.FC<MolecularBackdropProps> = ({
 
       {/* Subtle Frosted Glass Molecular Spheres & Flowing Ribbons (cool aqua/ice-blue) */}
       <svg
+        ref={svgLayerRef}
         viewBox="0 0 1440 900"
         preserveAspectRatio="xMidYMid slice"
-        className={`absolute inset-0 w-full h-full transition-opacity duration-500 ${
+        className={`absolute inset-0 w-full h-full will-change-transform transition-opacity duration-500 ${
           isLanding ? 'opacity-90' : 'opacity-55'
         }`}
         style={{
-          transform: `translate3d(0, ${parallaxShiftY}px, 0) scale(${1 + scrollProgress * (isLanding ? 0.14 : 0.03)})`,
+          transform: `translate3d(0, ${parallaxShiftY}px, 0) scale(${1 + effectiveProgress * (isLanding ? 0.14 : 0.03)})`,
         }}
       >
         <defs>
@@ -156,4 +188,5 @@ export const MolecularBackdrop: React.FC<MolecularBackdropProps> = ({
       </svg>
     </div>
   );
-};
+});
+

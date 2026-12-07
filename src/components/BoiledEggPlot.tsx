@@ -11,7 +11,7 @@ interface BoiledEggPlotProps {
   onSelectIndex?: (index: number) => void;
 }
 
-export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = ({
+export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = React.memo(({
   eggData,
   compoundName,
   allMolecules,
@@ -90,7 +90,7 @@ export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = ({
 
   return (
     <div className="flex flex-col items-center">
-      <div className="relative w-[290px] h-[230px] border border-[#cde3e9] bg-white/85 rounded-lg shadow-2xs overflow-hidden">
+      <div className="relative w-[290px] h-[230px] border border-[#d4d4d8] bg-white rounded-none overflow-hidden">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-full select-none"
@@ -126,8 +126,7 @@ export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = ({
           {/* HIA & BBB Regions (Subtle Glass Surface Emergence) */}
           <motion.g
             initial={prefersReduced ? false : { opacity: 0, scale: 0.97 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true, amount: 0.1 }}
+            animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
             style={{ transformOrigin: `${padding.left + plotW / 2}px ${padding.top + plotH / 2}px` }}
           >
@@ -231,8 +230,7 @@ export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = ({
           {/* Compound Markers */}
           <motion.g
             initial={prefersReduced ? false : { opacity: 0, scale: 0.95 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true, amount: 0.1 }}
+            animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.44, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
             style={{ transformOrigin: `${padding.left + plotW / 2}px ${padding.top + plotH / 2}px` }}
           >
@@ -290,20 +288,20 @@ export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = ({
 
         {/* Hover details badge */}
         {hoveredMolecule && (
-          <div className="absolute top-2 right-2 bg-[#0c2235]/95 border border-[#2a546a] text-white font-sans px-2.5 py-1.5 rounded-lg text-[11px] leading-snug shadow-md pointer-events-none z-30">
-            <div className="font-semibold text-teal-200 border-b border-[#25495c] pb-0.5 mb-1">
+          <div className="absolute top-2 right-2 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_4px_14px_rgba(0,0,0,0.12)] text-[#111111] font-sans px-2.5 py-2 text-[11px] leading-snug pointer-events-none z-30">
+            <div className="font-semibold text-[#0a0a0a] border-b border-[#e4e4e7] pb-0.5 mb-1">
               {hoveredMolecule.name}
             </div>
-            <div>TPSA: <span className="font-sans text-cyan-200">{hoveredMolecule.tpsa} Å²</span></div>
-            <div>WLOGP: <span className="font-sans text-cyan-200">{hoveredMolecule.wlogp}</span></div>
-            <div className="mt-0.5 pt-0.5 border-t border-[#1c3d51] text-[10.5px]">
-              GI absorption: <span className={hoveredMolecule.gi_absorption === 'High' ? "text-emerald-300 font-semibold" : hoveredMolecule.gi_absorption === 'Low' ? "text-rose-300" : "text-amber-300"}>{hoveredMolecule.gi_absorption}</span>
+            <div>TPSA: <span className="font-semibold text-[#0a0a0a]">{hoveredMolecule.tpsa} Å²</span></div>
+            <div>WLOGP: <span className="font-semibold text-[#0a0a0a]">{hoveredMolecule.wlogp}</span></div>
+            <div className="mt-0.5 pt-0.5 border-t border-[#e4e4e7]">
+              GI absorption: <span className="font-semibold text-[#0a0a0a]">{hoveredMolecule.gi_absorption}</span>
             </div>
-            <div className="text-[10.5px]">
-              BBB permeant: <span className={hoveredMolecule.bbb_permeant === 'Yes' ? "text-emerald-300 font-semibold" : "text-slate-300"}>{hoveredMolecule.bbb_permeant}</span>
+            <div>
+              BBB permeant: <span className="font-semibold text-[#0a0a0a]">{hoveredMolecule.bbb_permeant}</span>
             </div>
-            <div className="text-[10.5px]">
-              P-gp substrate: <span className={hoveredMolecule.pgp_substrate === "Yes" ? "text-cyan-300 font-semibold" : hoveredMolecule.pgp_substrate === "Indeterminate" ? "text-amber-300" : "text-slate-300"}>{hoveredMolecule.pgp_substrate}</span>
+            <div>
+              P-gp substrate: <span className="font-semibold text-[#0a0a0a]">{hoveredMolecule.pgp_substrate}</span>
             </div>
           </div>
         )}
@@ -334,4 +332,4 @@ export const BoiledEggPlot: React.FC<BoiledEggPlotProps> = ({
       </div>
     </div>
   );
-};
+});

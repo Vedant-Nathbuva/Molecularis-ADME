@@ -1,11 +1,19 @@
-import React, { useState } from 'react';
-import { motion, MotionValue, useMotionValue, useTransform, useReducedMotion } from 'motion/react';
-import { MoleculeAnalysis } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion, MotionValue, useMotionValue, useReducedMotion } from 'motion/react';
+import {
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
+import {
+  FunctionalGroupHit,
+  MolecularProfileData,
+  MoleculeAnalysis,
+} from '../types';
 import { BioavailabilityRadar } from './BioavailabilityRadar';
 import { BoiledEggPlot } from './BoiledEggPlot';
 import { BatchSummaryTable } from './BatchSummaryTable';
 import { InfoTooltip } from './ParameterTooltip';
-import { ScrollReveal } from './ScrollReveal';
+import { Molecule3DViewer } from './Molecule3DViewer';
 
 interface ResultsReportProps {
   molecules: MoleculeAnalysis[];
@@ -14,28 +22,137 @@ interface ResultsReportProps {
   onClose: () => void;
   onScrollToEditor?: () => void;
   scrollProgress?: MotionValue<number>;
+  activeWorkspaceProfile?: MolecularProfileData | null;
 }
 
-export const ResultsReport: React.FC<ResultsReportProps> = ({
+type ResultsTab =
+  | 'overview'
+  | 'physicochemical'
+  | 'absorption_distribution'
+  | 'metabolism_excretion'
+  | 'druglikeness';
+
+function formatSpacingOps(text: string): string {
+  return text.replace(/([A-Za-z0-9])(<=|>=|<|>)(-?[A-Za-z0-9])/g, '$1 $2 $3');
+}
+
+function formatRuleResult(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === 'Yes; 0 violation') return 'Yes';
+  const match = trimmed.match(/^(Yes|No);\s*(\d+\s+violations?):\s*(.+)$/i);
+  if (match) {
+    return `${match[1]} (${match[2]}: ${formatSpacingOps(match[3])})`;
+  }
+  return formatSpacingOps(trimmed);
+}
+
+function formatAlertResult(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '0 alert') return '0 alerts';
+  return trimmed;
+}
+
+function formatAlertCountOnly(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '0 alert') return '0 alerts';
+  const match = trimmed.match(/^(\d+\s+alerts?)\b/i);
+  return match ? match[1] : trimmed;
+}
+
+function formatCypPrediction(raw: string): string {
+  return raw
+    .replace(' (Likely)', '')
+    .replace(' (Borderline)', '')
+    .replace(' (Unlikely)', '');
+}
+
+function formatSolubilityUnits(raw: string): string {
+  return raw.replace(/\s*;\s*/g, '; ').replace(/mg\/ml/g, 'mg/mL').replace(/mol\/l/g, 'mol/L');
+}
+
+export const ResultsReport: React.FC<ResultsReportProps> = React.memo(({
   molecules,
   selectedIndex,
   onSelectIndex,
   onClose,
   onScrollToEditor,
   scrollProgress,
+  activeWorkspaceProfile,
 }) => {
   const [viewMode, setViewMode] = useState<'sheet' | 'matrix'>('sheet');
+  const [activeTab, setActiveTab] = useState<ResultsTab>('overview');
+  const [structureMode, setStructureMode] = useState<'3d' | '2d'>('3d');
   const [copiedSmiles, setCopiedSmiles] = useState(false);
   const [copiedInchi, setCopiedInchi] = useState(false);
-  const [activeCenterTab, setActiveCenterTab] = useState<'both' | 'radar' | 'egg'>('both');
   const [zoomStructureModal, setZoomStructureModal] = useState(false);
-  const [showCypRationales, setShowCypRationales] = useState(false);
+  const [showExtraDescriptors, setShowExtraDescriptors] = useState(false);
+  const [showProvenance, setShowProvenance] = useState(false);
+  const [showNotesExpanded, setShowNotesExpanded] = useState(false);
+
+  // Cached 3D profiles by canonical_smiles so switching molecules is instant
+  const profileCacheRef = useRef<Map<string, MolecularProfileData>>(new Map());
+  const [mol3DProfile, setMol3DProfile] = useState<MolecularProfileData | null>(null);
+  const [loading3D, setLoading3D] = useState(false);
+  const [activeFg, setActiveFg] = useState<FunctionalGroupHit | null>(null);
 
   const fallbackScrollProgress = useMotionValue(0);
+  void scrollProgress;
+  void fallbackScrollProgress;
   const prefersReduced = useReducedMotion();
-  const centerParallaxY = useTransform(scrollProgress ?? fallbackScrollProgress, [0, 1], [5, -5]);
 
   const mol = molecules[selectedIndex] || molecules[0];
+
+  useEffect(() => {
+    if (!mol) return;
+    setActiveFg(null);
+
+    // Use live workspace 3D profile directly if it matches the selected canonical SMILES
+    if (
+      activeWorkspaceProfile &&
+      activeWorkspaceProfile.canonicalSmiles === mol.canonical_smiles
+    ) {
+      profileCacheRef.current.set(mol.canonical_smiles, activeWorkspaceProfile);
+      setMol3DProfile(activeWorkspaceProfile);
+      return;
+    }
+
+    const cached = profileCacheRef.current.get(mol.canonical_smiles);
+    if (cached) {
+      setMol3DProfile(cached);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading3D(true);
+    fetch('/api/molecule/from-input', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        smiles: mol.canonical_smiles,
+        name: mol.compound_name,
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.success && data.profile) {
+          profileCacheRef.current.set(mol.canonical_smiles, data.profile);
+          setMol3DProfile(data.profile);
+        } else {
+          setMol3DProfile(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMol3DProfile(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading3D(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mol?.canonical_smiles, mol?.compound_name, activeWorkspaceProfile]);
 
   if (!mol) return null;
 
@@ -64,13 +181,19 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadMolfile = () => {
-    if (!mol.molblock) return;
-    const blob = new Blob([mol.molblock], { type: 'chemical/x-mdl-molfile' });
+  const handleDownloadMolfile = (fmt: 'mol' | 'sdf' = 'mol') => {
+    const text =
+      fmt === 'sdf'
+        ? mol3DProfile?.sdf3d || `${mol.molblock || ''}\n$$$$\n`
+        : mol3DProfile?.molblock3d || mol.molblock;
+    if (!text) return;
+    const blob = new Blob([text], {
+      type: fmt === 'sdf' ? 'chemical/x-mdl-sdfile' : 'chemical/x-mdl-molfile',
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${mol.compound_name.replace(/[^a-zA-Z0-9_-]/g, '_')}.mol`;
+    link.download = `${mol.compound_name.replace(/[^a-zA-Z0-9_-]/g, '_')}.${fmt}`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -129,10 +252,10 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
       'PAINS Alerts',
       'Brenk Alerts',
       'Leadlikeness',
-      'Synthetic Accessibility'
+      'Synthetic Accessibility',
     ];
 
-    const rows = molecules.map(m => [
+    const rows = molecules.map((m) => [
       `"${m.compound_name.replace(/"/g, '""')}"`,
       'Computationally Predicted',
       `"${m.applicability_domain.status}"`,
@@ -183,10 +306,10 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
       `"${m.medicinal_chemistry.pains.replace(/"/g, '""')}"`,
       `"${m.medicinal_chemistry.brenk.replace(/"/g, '""')}"`,
       `"${m.medicinal_chemistry.leadlikeness.replace(/"/g, '""')}"`,
-      m.medicinal_chemistry.synthetic_accessibility
+      m.medicinal_chemistry.synthetic_accessibility,
     ]);
 
-    const csvText = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvText = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -198,21 +321,22 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handlePrintPDF = () => {
-    window.print();
-  };
-
   const domainStatus = mol.applicability_domain.status;
-  const domainWarningStyle =
-    domainStatus === 'Borderline'
-      ? 'text-amber-800 border-amber-300 bg-amber-50/75'
-      : 'text-rose-800 border-rose-300 bg-rose-50/75';
+
+  const tabs: Array<{ id: ResultsTab; label: string }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'physicochemical', label: 'Physicochemical' },
+    { id: 'absorption_distribution', label: 'Absorption & Distribution' },
+    { id: 'metabolism_excretion', label: 'Metabolism & Excretion' },
+    { id: 'druglikeness', label: 'Drug-Likeness & MedChem' },
+  ];
+
+  const notesCount = mol.applicability_domain.reasons.length + mol.scientific_notes.length;
 
   return (
     <div className="w-full text-[#0f2438] font-sans">
       {/* Top Toolbar */}
       <div className="no-print flex items-center justify-between mb-3 px-0.5 text-xs flex-wrap gap-2">
-        {/* Left: View Mode Segmented Control & Unified Molecule Selector */}
         <div className="flex items-center gap-2 flex-wrap">
           {molecules.length > 1 && (
             <div className="glass-toolbar flex items-center p-0.5 rounded-lg border border-[#c6e1e8]">
@@ -247,9 +371,7 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
                 type="button"
                 onClick={() => onSelectIndex(Math.max(0, selectedIndex - 1))}
                 disabled={selectedIndex === 0}
-                className="h-7 px-2.5 flex items-center justify-center hover:bg-white rounded-md text-[12px] font-medium text-[#355064] hover:text-[#0f2438] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer transition-colors"
-                title="Previous molecule"
-                aria-label="Previous molecule"
+                className="h-7 px-2.5 rounded-md text-[12px] font-medium text-[#355064] hover:bg-white disabled:opacity-30 cursor-pointer"
               >
                 Prev
               </button>
@@ -257,7 +379,7 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
                 value={selectedIndex}
                 onChange={(e) => onSelectIndex(Number(e.target.value))}
                 aria-label="Select compound"
-                className="h-7 px-2 bg-white/95 border border-[#cde3e9] rounded-md text-[12px] font-medium text-[#0f2438] focus:outline-none focus:border-[#0f767a] cursor-pointer max-w-[190px]"
+                className="h-7 px-2 bg-white/95 border border-[#cde3e9] rounded-md text-[12px] font-medium text-[#0f2438] cursor-pointer max-w-[190px]"
               >
                 {molecules.map((m, idx) => (
                   <option key={idx} value={idx}>
@@ -269,9 +391,7 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
                 type="button"
                 onClick={() => onSelectIndex(Math.min(molecules.length - 1, selectedIndex + 1))}
                 disabled={selectedIndex === molecules.length - 1}
-                className="h-7 px-2.5 flex items-center justify-center hover:bg-white rounded-md text-[12px] font-medium text-[#355064] hover:text-[#0f2438] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer transition-colors"
-                title="Next molecule"
-                aria-label="Next molecule"
+                className="h-7 px-2.5 rounded-md text-[12px] font-medium text-[#355064] hover:bg-white disabled:opacity-30 cursor-pointer"
               >
                 Next
               </button>
@@ -279,21 +399,18 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
           )}
         </div>
 
-        {/* Right: Global Export & Navigation Actions */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={handleExportCSV}
             className="glass-btn h-8 px-3.5 rounded-lg text-[12.5px] font-medium cursor-pointer"
-            title="Download full analysis as CSV spreadsheet"
           >
             Export CSV
           </button>
           <button
             type="button"
-            onClick={handlePrintPDF}
+            onClick={() => window.print()}
             className="glass-btn h-8 px-3.5 rounded-lg text-[12.5px] font-medium cursor-pointer"
-            title="Export printable PDF report"
           >
             Export PDF
           </button>
@@ -302,775 +419,705 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
               type="button"
               onClick={onScrollToEditor}
               className="glass-btn-teal h-8 px-3.5 rounded-lg text-[12.5px] font-semibold cursor-pointer"
-              title="Return to Molecular Workspace without closing results"
             >
-              Back to Editor
+              Back to 3D Editor
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
             className="glass-btn h-8 px-3.5 rounded-lg text-[12.5px] text-[#3e5c70] hover:text-[#0c2235] font-medium cursor-pointer"
-            title="Close analysis results"
           >
             Close
           </button>
         </div>
       </div>
 
-      {/* Conditional View Rendering */}
       {viewMode === 'matrix' ? (
-        <ScrollReveal>
-          <BatchSummaryTable
-            molecules={molecules}
-            selectedIndex={selectedIndex}
-            onSelectIndex={onSelectIndex}
-            onOpenDetailedCard={(idx) => {
-              onSelectIndex(idx);
-              setViewMode('sheet');
-            }}
-          />
-        </ScrollReveal>
+        <BatchSummaryTable
+          molecules={molecules}
+          selectedIndex={selectedIndex}
+          onSelectIndex={onSelectIndex}
+          onOpenDetailedCard={(idx) => {
+            onSelectIndex(idx);
+            setViewMode('sheet');
+          }}
+        />
       ) : (
-        /* Main Scientific Sheet */
         <motion.div
           initial={prefersReduced ? false : { opacity: 0, y: 10, scale: 0.992 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.44, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
           className="glass-panel rounded-2xl overflow-hidden print-visible"
         >
-          {/* Compound Identity Header */}
-          <div className="glass-toolbar flex flex-wrap items-center justify-between gap-2 px-4 h-12 border-b border-[#c8e2ea]">
-            <h2 className="text-[16px] font-bold tracking-tight text-[#0c2235]">
-              {mol.compound_name}
-            </h2>
-          </div>
-
-          {/* Structure Integrity Strip */}
-          <div className="glass-toolbar px-4 py-2 border-b border-[#d5e7ec] flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
-            {domainStatus !== 'In Domain' && (
-              <div className={`px-2 py-0.5 border rounded-md font-semibold ${domainWarningStyle}`}>
+          {/* Compound Identity & Applicability Header */}
+          <div className="glass-toolbar px-4 py-2.5 border-b border-[#c8e2ea] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-[16px] font-bold tracking-tight text-[#0c2235]">
+                {mol.compound_name}
+              </h2>
+              <span className="inline-flex items-center px-2.5 py-0.5 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] font-sans text-[11px] font-semibold text-[#0a0a0a]">
                 {domainStatus}
-              </div>
-            )}
-            <div className="text-[#4e6b7f]">
-              <span>Formal Charge:</span>{' '}
-              <span className="font-semibold text-[#0f2438]">
-                {mol.applicability_domain.net_charge > 0
-                  ? `+${mol.applicability_domain.net_charge}`
-                  : mol.applicability_domain.net_charge}
               </span>
             </div>
-            <div className="text-[#4e6b7f]">
-              <span>Stereocenters:</span>{' '}
-              <span className="font-semibold text-[#0f2438]">
-                {mol.applicability_domain.stereocenters_total} total
-                {mol.applicability_domain.stereocenters_unspecified > 0
-                  ? ` (${mol.applicability_domain.stereocenters_unspecified} unspecified)`
-                  : ''}
+          </div>
+
+          {/* Identifiers & Compact Applicability Notes Strip */}
+          <div className="px-4 py-2 bg-white/60 border-b border-[#d5e7ec] flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span className="font-semibold text-[#18364c] shrink-0">SMILES:</span>
+              <span className="font-sans text-[#0f2438] truncate select-all">
+                {mol.canonical_smiles}
               </span>
+              <button
+                type="button"
+                onClick={handleCopySmiles}
+                className="glass-btn px-2 py-0.5 rounded text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                {copiedSmiles ? 'Copied' : 'Copy'}
+              </button>
+              {mol.inchi && (
+                <button
+                  type="button"
+                  onClick={handleCopyInchi}
+                  className="glass-btn px-2 py-0.5 rounded text-[11px] font-medium shrink-0 cursor-pointer"
+                  title={mol.inchi}
+                >
+                  {copiedInchi ? 'InChI Copied' : 'Copy InChI'}
+                </button>
+              )}
             </div>
-            {mol.applicability_domain.salt_stripped && (
-              <div className="text-amber-800 font-medium">
-                Salt/Counterion stripped ({mol.applicability_domain.original_fragment_count} fragments -&gt; largest organic parent evaluated)
-              </div>
+
+            {notesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowNotesExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-amber-800 hover:underline cursor-pointer shrink-0"
+              >
+                <span>
+                  {notesCount} Note{notesCount > 1 ? 's' : ''}
+                </span>
+                {showNotesExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
             )}
           </div>
 
-          {/* Scientific Explanations & Domain Limitations Callout */}
-          {(mol.applicability_domain.reasons.length > 0 || mol.scientific_notes.length > 0) && (
-            <div className="px-4 py-2 bg-white/50 border-b border-[#d5e7ec] space-y-1 text-[12px] leading-snug">
+          {showNotesExpanded && notesCount > 0 && (
+            <div className="px-4 py-2.5 bg-amber-50/45 border-b border-[#d5e7ec] space-y-1 text-[11.5px]">
               {mol.applicability_domain.reasons.map((reason, idx) => (
                 <div key={`dom-${idx}`} className="text-rose-800">
                   <strong>Domain Check:</strong> {reason}
                 </div>
               ))}
               {mol.scientific_notes.map((note, idx) => (
-                <div
-                  key={`note-${idx}`}
-                  className={
-                    note.level === 'limitation'
-                      ? 'text-amber-800'
-                      : note.level === 'caution'
-                      ? 'text-[#163246]'
-                      : 'text-[#4e6b7f]'
-                  }
-                >
-                  <strong className="text-[#0f2438]">{note.title}:</strong> {note.detail}
+                <div key={`note-${idx}`} className="text-[#2c475a]">
+                  <strong className="text-[#0c2235]">{note.title}:</strong> {note.detail}
                 </div>
               ))}
             </div>
           )}
 
-          {/* Three Column Results Grid */}
-          <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3.5 text-xs">
-            {/* ================= LEFT COLUMN (4 cols) ================= */}
-            <div className="lg:col-span-4 flex flex-col space-y-3">
-              {/* 2D Molecular Structure */}
-              <ScrollReveal delay={0.02}>
-                <div className="border border-[#cde3e9] bg-white/92 p-2.5 flex flex-col items-center justify-center rounded-xl shadow-2xs">
-                  <div
-                    className="w-full max-w-[280px] h-[185px] bg-white rounded-lg flex items-center justify-center overflow-hidden cursor-pointer border border-[#e3f0f4]"
-                    onClick={() => setZoomStructureModal(true)}
-                    title="Click to inspect 2D chemical structure"
-                    dangerouslySetInnerHTML={{ __html: mol.structure_svg }}
-                  />
-                  <div className="w-full pt-2 mt-1.5 border-t border-[#e3f0f4] flex items-center justify-center gap-3 text-[11.5px] text-[#355064]">
-                    <button
-                      type="button"
-                      onClick={handleDownloadSVG}
-                      className="hover:text-[#0f767a] cursor-pointer transition-colors font-medium"
-                    >
-                      Save SVG
-                    </button>
-                    {mol.molblock && (
-                      <>
-                        <span className="text-[#c5dfe6]">|</span>
-                        <button
-                          type="button"
-                          onClick={handleDownloadMolfile}
-                          className="hover:text-[#0f767a] cursor-pointer transition-colors font-medium"
-                        >
-                          Save .MOL
-                        </button>
-                      </>
-                    )}
-                    <span className="text-[#c5dfe6]">|</span>
-                    <button
-                      type="button"
-                      onClick={() => setZoomStructureModal(true)}
-                      className="hover:text-[#0f767a] cursor-pointer transition-colors font-medium"
-                    >
-                      Enlarge
-                    </button>
+          {/* Clean 5-Section Navigation Bar */}
+          <div className="no-print px-4 py-2 bg-[#eef7fa]/85 border-b border-[#c8e2ea] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`h-8 px-3 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+                    activeTab === tab.id
+                      ? 'bg-[#0d7a7f] text-white shadow-2xs'
+                      : 'bg-white/85 text-[#2e4b5f] border border-[#cde3e9] hover:text-[#0c2235]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11.5px]">
+              <button
+                type="button"
+                onClick={handleDownloadSVG}
+                className="glass-btn h-7 px-2.5 rounded-md font-medium cursor-pointer"
+              >
+                Save SVG
+              </button>
+              {(mol3DProfile?.molblock3d || mol.molblock) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadMolfile('mol')}
+                    className="glass-btn h-7 px-2.5 rounded-md font-medium cursor-pointer"
+                  >
+                    Save .MOL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadMolfile('sdf')}
+                    className="glass-btn h-7 px-2.5 rounded-md font-medium cursor-pointer"
+                  >
+                    Save .SDF
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* ===================== TAB 1: OVERVIEW & VISUAL ANALYTICS ===================== */}
+          <div className={activeTab === 'overview' ? 'block p-4 space-y-4 text-xs' : 'hidden print:block p-4 space-y-4 text-xs'}>
+              {/* Top Executive KPI Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                <div className="p-3 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
+                  <div className="text-[11.5px] text-[#3f3f46] font-medium">Consensus LogP</div>
+                  <div className="text-[15px] font-semibold text-[#0a0a0a] mt-0.5">
+                    {mol.lipophilicity.consensus_logp.toFixed(2)}
                   </div>
                 </div>
-              </ScrollReveal>
-
-              {/* Canonical Isomeric SMILES & InChI Identifiers */}
-              <ScrollReveal delay={0.04}>
-                <div className="border border-[#cde3e9] bg-white/78 rounded-xl divide-y divide-[#d7e8ed] text-[12px]">
-                  <div className="flex items-start justify-between gap-2 px-3 py-2">
-                    <div className="flex items-start gap-1.5 min-w-0">
-                      <span className="font-semibold text-[#18364c] shrink-0">SMILES</span>
-                      <span className="font-mono text-[#0f2438] break-all select-all text-[12px]">
-                        {mol.canonical_smiles}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleCopySmiles}
-                      className="glass-btn shrink-0 hover:text-[#0f767a] text-[11px] px-2 py-0.5 rounded-md cursor-pointer font-medium"
-                      title="Copy canonical SMILES"
-                    >
-                      {copiedSmiles ? 'Copied' : 'Copy'}
-                    </button>
+                <div className="p-3 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
+                  <div className="text-[11.5px] text-[#3f3f46] font-medium">ESOL Solubility</div>
+                  <div className="text-[15px] font-semibold text-[#0a0a0a] mt-0.5">
+                    {mol.water_solubility.esol.logs !== null ? mol.water_solubility.esol.logs.toFixed(2) : 'N/A'}
                   </div>
+                </div>
+                <div className="p-3 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
+                  <div className="text-[11.5px] text-[#3f3f46] font-medium">GI Absorption</div>
+                  <div className="text-[15px] font-semibold text-[#0a0a0a] mt-0.5">
+                    {mol.pharmacokinetics.gi_absorption}
+                  </div>
+                </div>
+                <div className="p-3 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
+                  <div className="text-[11.5px] text-[#3f3f46] font-medium">BBB Permeant</div>
+                  <div className="text-[15px] font-semibold text-[#0a0a0a] mt-0.5">
+                    {mol.pharmacokinetics.bbb_permeant}
+                  </div>
+                </div>
+                <div className="p-3 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
+                  <div className="text-[11.5px] text-[#3f3f46] font-medium">Bioavailability</div>
+                  <div className="text-[15px] font-semibold text-[#0a0a0a] mt-0.5">
+                    {mol.druglikeness.bioavailability_score}
+                  </div>
+                </div>
+                <div className="p-3 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
+                  <div className="text-[11.5px] text-[#3f3f46] font-medium">PAINS Alerts</div>
+                  <div className="text-[15px] font-semibold text-[#0a0a0a] mt-0.5 truncate">
+                    {formatAlertCountOnly(mol.medicinal_chemistry.pains)}
+                  </div>
+                </div>
+              </div>
 
-                  {mol.inchi && (
-                    <div className="flex items-start justify-between gap-2 px-3 py-2 text-[11px]">
-                      <div className="flex items-start gap-1.5 overflow-hidden">
-                        <span className="font-semibold text-[#355064] shrink-0">InChI</span>
-                        <span className="font-mono text-[#2d4a5e] truncate select-all">
-                          {mol.inchi}
-                        </span>
-                      </div>
+              {/* Three Visual Analytics Columns: 3D Structure + Bioavailability Radar + BOILED-Egg */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                {/* Interactive 3D / 2D Structure */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] border-b border-[#d4d4d8] flex items-center justify-between">
+                    <span className="font-semibold text-[12px] text-[#0a0a0a]">
+                      Structure
+                    </span>
+                    <div className="inline-flex border border-[#d4d4d8] bg-white overflow-hidden text-[11px]">
                       <button
                         type="button"
-                        onClick={handleCopyInchi}
-                        className="glass-btn shrink-0 hover:text-[#0f767a] text-[11px] px-2 py-0.5 rounded-md cursor-pointer font-medium"
-                        title="Copy full InChI string"
+                        onClick={() => setStructureMode('3d')}
+                        className={`px-2 py-0.5 font-semibold cursor-pointer ${
+                          structureMode === '3d' ? 'bg-[#0a0a0a] text-white' : 'text-[#27272a]'
+                        }`}
                       >
-                        {copiedInchi ? 'Copied' : 'Copy'}
+                        3D
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStructureMode('2d')}
+                        className={`px-2 py-0.5 font-semibold cursor-pointer ${
+                          structureMode === '2d' ? 'bg-[#0a0a0a] text-white' : 'text-[#27272a]'
+                        }`}
+                      >
+                        2D
                       </button>
                     </div>
-                  )}
-                </div>
-              </ScrollReveal>
+                  </div>
 
-              {/* Physicochemical Properties Table */}
-              <ScrollReveal delay={0.07}>
-                <div className="border border-[#cde3e9] rounded-xl overflow-hidden bg-white/72">
-                  <div className="px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9] flex justify-between items-center">
-                    <span>Physicochemical Properties</span>
-                    <span className="text-[11px] font-normal text-[#5d788c]">RDKit Exact</span>
-                  </div>
-                  <div className="divide-y divide-[#d7e8ed] text-[12px]">
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Formula (Hill)
-                        <InfoTooltip paramKey="formula" />
-                      </span>
-                      <span className="font-semibold text-[#0f2438]">
-                        {mol.physicochemical.formula}
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Molecular weight
-                        <InfoTooltip paramKey="molecular_weight" />
-                      </span>
-                      <span className="font-semibold text-[#0f2438]">
-                        {mol.physicochemical.molecular_weight.toFixed(2)} g/mol
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f]">Exact monoisotopic mass</span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.exact_mass.toFixed(4)} Da
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Num. heavy atoms (Total)
-                        <InfoTooltip paramKey="heavy_atoms" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.heavy_atoms} ({mol.physicochemical.total_atoms})
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Num. arom. heavy atoms
-                        <InfoTooltip paramKey="aromatic_heavy_atoms" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.aromatic_heavy_atoms}
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f]">Rings (Aromatic)</span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.num_rings} ({mol.physicochemical.num_aromatic_rings})
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Fraction Csp3
-                        <InfoTooltip paramKey="fraction_csp3" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.fraction_csp3.toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Num. rotatable bonds
-                        <InfoTooltip paramKey="rotatable_bonds" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.rotatable_bonds}
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Num. H-bond acceptors (N+O / RDKit)
-                        <InfoTooltip paramKey="h_bond_acceptors" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.h_bond_acceptors} / {mol.physicochemical.h_bond_acceptors_rdkit}
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Num. H-bond donors
-                        <InfoTooltip paramKey="h_bond_donors" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.h_bond_donors}
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        Molar Refractivity
-                        <InfoTooltip paramKey="molar_refractivity" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.molar_refractivity.toFixed(2)} cm³/mol
-                      </span>
-                    </div>
-                    <div className="flex justify-between px-3 py-1.5">
-                      <span className="text-[#4e6b7f] flex items-center">
-                        TPSA (Ertl, N/O)
-                        <InfoTooltip paramKey="tpsa" />
-                      </span>
-                      <span className="text-[#0f2438]">
-                        {mol.physicochemical.tpsa.toFixed(2)} Å²
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </ScrollReveal>
-
-              {/* Lipophilicity Table */}
-              <ScrollReveal delay={0.11}>
-                <div className="border border-[#cde3e9] rounded-xl overflow-hidden bg-white/72">
-                  <div className="px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9] flex justify-between items-center">
-                    <span>Lipophilicity (Log Po/w)</span>
-                    <span className="text-[11px] font-normal text-[#5d788c]">{mol.lipophilicity.computed_count} active models</span>
-                  </div>
-                  <div className="divide-y divide-[#d7e8ed] text-[12px]">
-                    {mol.lipophilicity.models.map((model) => (
-                      <div key={model.key} className="px-3 py-1.5">
-                        <div className="flex justify-between items-center">
-                          <span className="text-[#4e6b7f] flex items-center">
-                            {model.label}
-                            <InfoTooltip paramKey={model.key} />
-                          </span>
-                          {model.status === 'computed' && model.value !== null ? (
-                            <span className="text-[#0f2438] font-medium">{model.value.toFixed(2)}</span>
+                  <div className="p-2.5 space-y-2">
+                    {structureMode === '3d' ? (
+                      <>
+                        <div className="print:hidden">
+                          {mol3DProfile && mol3DProfile.atoms3d.length > 0 ? (
+                            <Molecule3DViewer
+                              atoms={mol3DProfile.atoms3d}
+                              bonds={mol3DProfile.bonds3d}
+                              highlightAtomIndices={activeFg?.atomIndices}
+                              highlightBondIndices={activeFg?.bondIndices}
+                              heightClass="h-[225px]"
+                            />
                           ) : (
-                            <span className="text-[#7892a3] text-[11px]" title={model.limitations}>
-                              N/A
-                            </span>
+                            <div className="h-[255px] flex items-center justify-center text-[#3f3f46] bg-white border border-[#d4d4d8]">
+                              {loading3D ? 'Generating 3D conformer...' : '3D coordinates unavailable'}
+                            </div>
                           )}
                         </div>
-                        {model.status === 'unavailable' && (
-                          <div className="text-[11px] text-[#5d788c] leading-snug mt-0.5">
-                            {model.limitations}
+                        <div
+                          className="hidden print:flex w-full h-[220px] bg-white border border-[#d4d4d8] items-center justify-center"
+                          dangerouslySetInnerHTML={{ __html: mol.structure_svg }}
+                        />
+                      </>
+                    ) : (
+                      <div
+                        className="w-full h-[255px] bg-white border border-[#d4d4d8] flex items-center justify-center cursor-pointer"
+                        onClick={() => setZoomStructureModal(true)}
+                        dangerouslySetInnerHTML={{ __html: mol.structure_svg }}
+                      />
+                    )}
+
+                    {/* Functional Group Highlighting */}
+                    {mol3DProfile && mol3DProfile.functionalGroups.length > 0 && (
+                      <div className="pt-1 space-y-1.5">
+                        <div className="text-[11px] font-semibold text-[#0a0a0a]">
+                          Functional Groups
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {mol3DProfile.functionalGroups.map((fg) => {
+                            const selected = activeFg?.id === fg.id;
+                            return (
+                              <button
+                                key={fg.id}
+                                type="button"
+                                onClick={() => setActiveFg(selected ? null : fg)}
+                                className={`px-2 py-0.5 border text-[11px] font-medium cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'bg-[#0a0a0a] text-white border-[#0a0a0a]'
+                                    : 'bg-white text-[#1f1f1f] border-[#d4d4d8] hover:border-[#0a0a0a]'
+                                }`}
+                              >
+                                {fg.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {activeFg && (
+                          <div className="text-[11px] text-[#1f1f1f] bg-white border border-[#d4d4d8] px-2.5 py-1.5">
+                            {activeFg.description}
                           </div>
                         )}
                       </div>
-                    ))}
-                    <div className="flex justify-between items-center px-3 py-2 bg-[#eff8fa]">
-                      <span className="text-[#0f2438] font-semibold flex items-center">
-                        Consensus Log <i>P</i><sub>o/w</sub>
-                        <InfoTooltip paramKey="consensus_logp" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Bioavailability Radar (Exact Preserved Geometry) */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden flex flex-col items-center">
+                  <div className="w-full px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8] text-center">
+                    Bioavailability Radar
+                  </div>
+                  <div className="p-2.5 flex justify-center w-full">
+                    <BioavailabilityRadar radarData={mol.radar} compoundName={mol.compound_name} />
+                  </div>
+                </div>
+
+                {/* BOILED-Egg Model (Exact Preserved Geometry) */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden flex flex-col items-center">
+                  <div className="w-full px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8] text-center">
+                    BOILED-Egg Model
+                  </div>
+                  <div className="p-2.5 flex justify-center w-full">
+                    <BoiledEggPlot
+                      eggData={mol.boiled_egg}
+                      compoundName={mol.compound_name}
+                      allMolecules={molecules}
+                      selectedIndex={selectedIndex}
+                      onSelectIndex={onSelectIndex}
+                    />
+                  </div>
+                </div>
+              </div>
+          </div>
+
+          {/* ===================== TAB 2: PHYSICOCHEMICAL PROPERTIES ===================== */}
+          <div className={activeTab === 'physicochemical' ? 'block p-4 space-y-4 text-xs' : 'hidden print:block p-4 space-y-4 text-xs border-t border-[#d5e7ec]'}>
+            <div className="hidden print:block font-bold text-[13px] text-[#0c2235] uppercase tracking-wider">Physicochemical Properties</div>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-start">
+                {/* Core Physicochemical Table */}
+                <div className="bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Physicochemical Descriptors
+                  </div>
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">Molecular Formula <InfoTooltip paramKey="formula" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.formula}</span>
+                    </div>
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">Molecular Weight <InfoTooltip paramKey="molecular_weight" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.molecular_weight.toFixed(2)} g/mol</span>
+                    </div>
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">TPSA <InfoTooltip paramKey="tpsa" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.tpsa.toFixed(2)} Å²</span>
+                    </div>
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">H-Bond Donors <InfoTooltip paramKey="h_bond_donors" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.h_bond_donors}</span>
+                    </div>
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">H-Bond Acceptors <InfoTooltip paramKey="h_bond_acceptors" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.h_bond_acceptors} / {mol.physicochemical.h_bond_acceptors_rdkit}</span>
+                    </div>
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">Rotatable Bonds <InfoTooltip paramKey="rotatable_bonds" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.rotatable_bonds}</span>
+                    </div>
+                    <div className="flex justify-between items-center px-3.5 py-2">
+                      <span className="text-[#27272a] flex items-center">Fraction Csp3 <InfoTooltip paramKey="fraction_csp3" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.fraction_csp3.toFixed(2)}</span>
+                    </div>
+                  </div>
+
+                  {/* Progressive disclosure for secondary graph descriptors */}
+                  <button
+                    type="button"
+                    onClick={() => setShowExtraDescriptors((v) => !v)}
+                    className="w-full px-3.5 py-2 bg-[#f4f4f5] border-t border-[#d4d4d8] flex items-center justify-between text-[11.5px] font-medium text-[#0a0a0a] hover:bg-[#ececef] cursor-pointer"
+                  >
+                    <span>Additional Graph Descriptors</span>
+                    {showExtraDescriptors ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                  </button>
+                  {showExtraDescriptors && (
+                    <div className="divide-y divide-[#e4e4e7] bg-[#fafafa] border-t border-[#d4d4d8]">
+                      <div className="flex justify-between items-center px-3.5 py-1.5">
+                        <span className="text-[#27272a]">Exact Monoisotopic Mass</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.exact_mass.toFixed(4)} Da</span>
+                      </div>
+                      <div className="flex justify-between items-center px-3.5 py-1.5">
+                        <span className="text-[#27272a]">Heavy / Total Atoms</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.heavy_atoms} / {mol.physicochemical.total_atoms}</span>
+                      </div>
+                      <div className="flex justify-between items-center px-3.5 py-1.5">
+                        <span className="text-[#27272a]">Aromatic Heavy Atoms</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.aromatic_heavy_atoms}</span>
+                      </div>
+                      <div className="flex justify-between items-center px-3.5 py-1.5">
+                        <span className="text-[#27272a]">Rings (Aromatic)</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.num_rings} ({mol.physicochemical.num_aromatic_rings})</span>
+                      </div>
+                      <div className="flex justify-between items-center px-3.5 py-1.5">
+                        <span className="text-[#27272a]">Molar Refractivity</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.physicochemical.molar_refractivity.toFixed(2)} cm³/mol</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Lipophilicity Models */}
+                <div className="bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Lipophilicity (Log Po/w)
+                  </div>
+                  <div className="divide-y divide-[#e4e4e7]">
+                    {mol.lipophilicity.models
+                      .filter((model) => model.status === 'computed' && model.value !== null)
+                      .map((model) => (
+                        <div key={model.key} className="px-3.5 py-2 flex justify-between items-center">
+                          <span className="text-[#27272a] flex items-center">
+                            {model.label}
+                            <InfoTooltip paramKey={model.key} />
+                          </span>
+                          <span className="font-semibold text-[#0a0a0a]">{model.value!.toFixed(2)}</span>
+                        </div>
+                      ))}
+                    <div className="flex justify-between items-center px-3.5 py-2 bg-[#f4f4f5]">
+                      <span className="font-semibold text-[#0a0a0a] flex items-center">
+                        Consensus Log Po/w <InfoTooltip paramKey="consensus_logp" />
                       </span>
-                      <span className="font-semibold text-[#0f767a]">
+                      <span className="font-semibold text-[#0a0a0a]">
                         {mol.lipophilicity.consensus_logp.toFixed(2)} ± {mol.lipophilicity.consensus_sd.toFixed(2)}
                       </span>
                     </div>
                   </div>
                 </div>
-              </ScrollReveal>
-            </div>
 
-            {/* ================= CENTRE COLUMN (4 cols with subtle scroll depth) ================= */}
-            <motion.div
-              style={prefersReduced ? undefined : { y: centerParallaxY }}
-              className="print-visible lg:col-span-4 flex flex-col items-center space-y-3"
-            >
-              {/* View Switcher */}
-              <div className="no-print glass-toolbar flex items-center gap-0.5 p-0.5 border border-[#c6e1e8] rounded-lg text-[11.5px]">
-                <button
-                  type="button"
-                  onClick={() => setActiveCenterTab('both')}
-                  className={`h-6 px-2.5 rounded-md transition-colors cursor-pointer ${
-                    activeCenterTab === 'both'
-                      ? 'bg-white text-[#0f767a] shadow-2xs font-semibold'
-                      : 'text-[#355064] hover:text-[#0f2438] font-medium'
-                  }`}
-                >
-                  Both Diagrams
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveCenterTab('radar')}
-                  className={`h-6 px-2.5 rounded-md transition-colors cursor-pointer ${
-                    activeCenterTab === 'radar'
-                      ? 'bg-white text-[#0f767a] shadow-2xs font-semibold'
-                      : 'text-[#355064] hover:text-[#0f2438] font-medium'
-                  }`}
-                >
-                  Bioavailability Radar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveCenterTab('egg')}
-                  className={`h-6 px-2.5 rounded-md transition-colors cursor-pointer ${
-                    activeCenterTab === 'egg'
-                      ? 'bg-white text-[#0f767a] shadow-2xs font-semibold'
-                      : 'text-[#355064] hover:text-[#0f2438] font-medium'
-                  }`}
-                >
-                  BOILED-Egg
-                </button>
-              </div>
-
-              {/* Bioavailability Radar */}
-              {(activeCenterTab === 'both' || activeCenterTab === 'radar') && (
-                <ScrollReveal delay={0.06} className="w-full">
-                  <div className="w-full flex flex-col items-center border border-[#cde3e9] bg-white/78 rounded-xl overflow-hidden">
-                    <div className="w-full px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9] text-center">
-                      Bioavailability Radar (LIPO uses WLOGP)
-                    </div>
-                    <div className="p-2.5 flex justify-center w-full">
-                      <BioavailabilityRadar radarData={mol.radar} compoundName={mol.compound_name} />
-                    </div>
+                {/* Water Solubility Models */}
+                <div className="bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Aqueous Solubility (Log S)
                   </div>
-                </ScrollReveal>
-              )}
-
-              {/* BOILED-Egg Model */}
-              {(activeCenterTab === 'both' || activeCenterTab === 'egg') && (
-                <ScrollReveal delay={0.11} className="w-full">
-                  <div className="w-full flex flex-col items-center border border-[#cde3e9] bg-white/78 rounded-xl overflow-hidden">
-                    <div className="w-full px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9] text-center">
-                      BOILED-Egg Model (HIA &amp; BBB Passive Permeation)
-                    </div>
-                    <div className="p-2.5 flex justify-center w-full">
-                      <BoiledEggPlot
-                        eggData={mol.boiled_egg}
-                        compoundName={mol.compound_name}
-                        allMolecules={molecules}
-                        selectedIndex={selectedIndex}
-                        onSelectIndex={onSelectIndex}
-                      />
-                    </div>
-                  </div>
-                </ScrollReveal>
-              )}
-            </motion.div>
-
-            {/* ================= RIGHT COLUMN (4 cols) ================= */}
-            <div className="lg:col-span-4 flex flex-col space-y-3">
-              {/* Water Solubility Table */}
-              <ScrollReveal delay={0.05}>
-                <div className="border border-[#cde3e9] rounded-xl overflow-hidden bg-white/72">
-                  <div className="px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9]">
-                    Water Solubility (Predicted)
-                  </div>
-                  <div className="divide-y divide-[#d7e8ed] text-[12px]">
-                    {/* ESOL */}
-                    <div className="px-3 py-2 space-y-0.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#355064] font-medium flex items-center">
-                          Log <i>S</i> (ESOL)
-                          <InfoTooltip paramKey="esol" align="right" />
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="px-3.5 py-2 space-y-1">
+                      <div className="flex justify-between items-center">
+                        <span className="font-medium text-[#0a0a0a] flex items-center">
+                          Log S (ESOL) <InfoTooltip paramKey="esol" align="right" />
                         </span>
-                        <span className="font-semibold text-[#0f2438]">
+                        <span className="font-semibold text-[#0a0a0a]">
                           {mol.water_solubility.esol.logs !== null ? mol.water_solubility.esol.logs.toFixed(2) : 'N/A'}
                         </span>
                       </div>
-                      <div className="flex justify-between text-[#5d788c]">
-                        <span>Solubility</span>
-                        <span className="text-[#163246]">
-                          {mol.water_solubility.esol.solubility}
-                        </span>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[#27272a]">Solubility</span>
+                        <span className="font-medium text-[#0a0a0a]">{formatSolubilityUnits(mol.water_solubility.esol.solubility)}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#5d788c] flex items-center">
-                          Class
-                          <InfoTooltip paramKey="solubility_class" align="right" />
-                        </span>
-                        <span className="font-medium text-emerald-800">
-                          {mol.water_solubility.esol.class_name}
-                        </span>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[#27272a]">Class</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.water_solubility.esol.class_name}</span>
                       </div>
                     </div>
 
-                    {/* Ali */}
-                    <div className="px-3 py-2 space-y-0.5 bg-[#f2f9fb]/60">
-                      <div className="flex justify-between">
-                        <span className="text-[#355064] font-medium flex items-center">
-                          Log <i>S</i> (Ali MP-free TPSA)
-                          <InfoTooltip paramKey="ali" align="right" />
+                    <div className="px-3.5 py-2 space-y-1">
+                      <div className="flex justify-between items-center">
+                        <span className="font-medium text-[#0a0a0a] flex items-center">
+                          Log S (Ali) <InfoTooltip paramKey="ali" align="right" />
                         </span>
-                        <span className="font-semibold text-[#0f2438]">
+                        <span className="font-semibold text-[#0a0a0a]">
                           {mol.water_solubility.ali.logs !== null ? mol.water_solubility.ali.logs.toFixed(2) : 'N/A'}
                         </span>
                       </div>
-                      <div className="flex justify-between text-[#5d788c]">
-                        <span>Solubility</span>
-                        <span className="text-[#163246]">
-                          {mol.water_solubility.ali.solubility}
-                        </span>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[#27272a]">Solubility</span>
+                        <span className="font-medium text-[#0a0a0a]">{formatSolubilityUnits(mol.water_solubility.ali.solubility)}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#5d788c] flex items-center">
-                          Class
-                          <InfoTooltip paramKey="solubility_class" align="right" />
-                        </span>
-                        <span className="font-medium text-emerald-800">
-                          {mol.water_solubility.ali.class_name}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* SILICOS-IT */}
-                    <div className="px-3 py-2 space-y-0.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#355064] font-medium flex items-center">
-                          Log <i>S</i> (SILICOS-IT)
-                          <InfoTooltip paramKey="silicos_sol" align="right" />
-                        </span>
-                        <span className="text-[#7892a3] text-[11px]">
-                          {mol.water_solubility.silicos_it.logs !== null ? mol.water_solubility.silicos_it.logs.toFixed(2) : 'N/A'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#5d788c] leading-snug">
-                        {mol.water_solubility.silicos_it.limitations}
+                      <div className="flex justify-between items-center">
+                        <span className="text-[#27272a]">Class</span>
+                        <span className="font-semibold text-[#0a0a0a]">{mol.water_solubility.ali.class_name}</span>
                       </div>
                     </div>
                   </div>
                 </div>
-              </ScrollReveal>
+              </div>
+          </div>
 
-              {/* Pharmacokinetics Table */}
-              <ScrollReveal delay={0.09}>
-                <div className="border border-[#cde3e9] rounded-xl overflow-hidden bg-white/72">
-                  <div className="px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9]">
-                    Pharmacokinetics (Predicted)
+          {/* ===================== TAB 3: ABSORPTION & DISTRIBUTION ===================== */}
+          <div className={activeTab === 'absorption_distribution' ? 'block p-4 space-y-4 text-xs' : 'hidden print:block p-4 space-y-4 text-xs border-t border-[#d5e7ec]'}>
+            <div className="hidden print:block font-bold text-[13px] text-[#0c2235] uppercase tracking-wider">Absorption &amp; Distribution</div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                {/* Absorption */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Absorption
                   </div>
-                  <div className="divide-y divide-[#d7e8ed] text-[12px]">
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#4e6b7f] flex items-center">
-                          GI absorption
-                          <InfoTooltip paramKey="gi_absorption" align="right" />
-                        </span>
-                        <span className={`font-semibold ${
-                          mol.pharmacokinetics.gi_absorption === 'High'
-                            ? 'text-emerald-800'
-                            : mol.pharmacokinetics.gi_absorption.startsWith('Indeterminate')
-                            ? 'text-amber-700'
-                            : 'text-[#163246]'
-                        }`}>
-                          {mol.pharmacokinetics.gi_absorption}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#5d788c] leading-snug mt-0.5">{mol.pharmacokinetics.gi_rationale}</div>
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">GI Absorption <InfoTooltip paramKey="gi_absorption" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.pharmacokinetics.gi_absorption}</span>
                     </div>
-
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#4e6b7f] flex items-center">
-                          BBB permeant
-                          <InfoTooltip paramKey="bbb_permeant" align="right" />
-                        </span>
-                        <span className={`font-semibold ${
-                          mol.pharmacokinetics.bbb_permeant === 'Yes'
-                            ? 'text-emerald-800'
-                            : mol.pharmacokinetics.bbb_permeant.startsWith('Indeterminate')
-                            ? 'text-amber-700'
-                            : 'text-[#163246]'
-                        }`}>
-                          {mol.pharmacokinetics.bbb_permeant}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#5d788c] leading-snug mt-0.5">{mol.pharmacokinetics.bbb_rationale}</div>
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">Bioavailability Score <InfoTooltip paramKey="bioavailability_score" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.druglikeness.bioavailability_score}</span>
                     </div>
-
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#4e6b7f] flex items-center">
-                          P-gp substrate (Rule of 4)
-                          <InfoTooltip paramKey="pgp_substrate" align="right" />
-                        </span>
-                        <span className={`font-medium ${
-                          mol.pharmacokinetics.pgp_substrate === 'Yes'
-                            ? 'text-[#0f767a]'
-                            : mol.pharmacokinetics.pgp_substrate === 'Indeterminate'
-                            ? 'text-amber-700'
-                            : 'text-[#0f2438]'
-                        }`}>
-                          {mol.pharmacokinetics.pgp_substrate}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#5d788c] leading-snug mt-0.5">{mol.pharmacokinetics.pgp_rationale}</div>
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">Skin Permeation (Log Kp) <InfoTooltip paramKey="skin_permeation" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.pharmacokinetics.skin_permeation_log_kp}</span>
                     </div>
+                  </div>
+                </div>
 
-                    {/* CYP Inhibition Section Header + Expandable Rationales */}
-                    <div className="px-3 py-1.5 bg-[#f1f8fa] flex items-center justify-between">
-                      <span className="text-[#18364c] font-semibold flex items-center">
-                        CYP450 Risk Screen (Rule-based)
-                        <InfoTooltip paramKey="cyp_inhibition" align="right" />
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowCypRationales(!showCypRationales)}
-                        className="text-[11px] text-[#0f767a] hover:underline font-medium cursor-pointer"
-                      >
-                        {showCypRationales ? 'Hide rationales' : 'Show rationales'}
-                      </button>
+                {/* Distribution */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Distribution
+                  </div>
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">BBB Permeant <InfoTooltip paramKey="bbb_permeant" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.pharmacokinetics.bbb_permeant}</span>
                     </div>
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">P-gp Substrate <InfoTooltip paramKey="pgp_substrate" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.pharmacokinetics.pgp_substrate}</span>
+                    </div>
+                  </div>
+                </div>
 
+                {/* BOILED-Egg Diagram */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden flex flex-col items-center">
+                  <div className="w-full px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8] text-center">
+                    BOILED-Egg Model
+                  </div>
+                  <div className="p-2.5">
+                    <BoiledEggPlot
+                      eggData={mol.boiled_egg}
+                      compoundName={mol.compound_name}
+                      allMolecules={molecules}
+                      selectedIndex={selectedIndex}
+                      onSelectIndex={onSelectIndex}
+                    />
+                  </div>
+                </div>
+              </div>
+          </div>
+
+          {/* ===================== TAB 4: METABOLISM & EXCRETION ===================== */}
+          <div className={activeTab === 'metabolism_excretion' ? 'block p-4 space-y-4 text-xs' : 'hidden print:block p-4 space-y-4 text-xs border-t border-[#d5e7ec]'}>
+            <div className="hidden print:block font-bold text-[13px] text-[#0c2235] uppercase tracking-wider">Metabolism &amp; Excretion</div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                {/* Metabolism: CYP450 Risk */}
+                <div className="lg:col-span-7 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8] flex items-center">
+                    <span className="flex items-center">
+                      CYP450 Metabolism
+                      <InfoTooltip paramKey="cyp_inhibition" />
+                    </span>
+                  </div>
+                  <div className="divide-y divide-[#e4e4e7]">
                     {mol.pharmacokinetics.cyp_details.map((cyp) => (
-                      <div key={cyp.isoform} className="px-3 py-1.5">
-                        <div className="flex justify-between">
-                          <span className="text-[#4e6b7f]">{cyp.isoform} inhibitor</span>
-                          <span className={`font-medium ${
-                            cyp.prediction.startsWith('High Risk')
-                              ? 'text-amber-800'
-                              : cyp.prediction === 'Indeterminate'
-                              ? 'text-[#5d788c]'
-                              : 'text-[#0f2438]'
-                          }`}>
-                            {cyp.prediction}
-                          </span>
-                        </div>
-                        {showCypRationales && (
-                          <div className="text-[11px] text-[#5d788c] mt-0.5 leading-snug">
-                            {cyp.rationale}
-                          </div>
-                        )}
+                      <div key={cyp.isoform} className="px-3.5 py-2 flex justify-between items-center">
+                        <span className="text-[#27272a]">{cyp.isoform} Inhibitor</span>
+                        <span className="font-semibold text-[#0a0a0a]">
+                          {formatCypPrediction(cyp.prediction)}
+                        </span>
                       </div>
                     ))}
+                  </div>
+                </div>
 
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#4e6b7f] flex items-center">
-                          Log <i>K</i><sub>p</sub> (skin permeation)
-                          <InfoTooltip paramKey="skin_permeation" align="right" />
-                        </span>
-                        <span className="text-[#0f2438]">
-                          {mol.pharmacokinetics.skin_permeation_log_kp}
-                        </span>
-                      </div>
-                      {!mol.pharmacokinetics.skin_permeation_in_domain && (
-                        <div className="text-[11px] text-amber-700 leading-snug mt-0.5">
-                          Caution: Outside Potts &amp; Guy training bounds (MW &gt; 750 or non-organic / extreme LogP).
-                        </div>
-                      )}
+                {/* Excretion */}
+                <div className="lg:col-span-5 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Excretion
+                  </div>
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">P-gp Efflux <InfoTooltip paramKey="pgp_substrate" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.pharmacokinetics.pgp_substrate}</span>
                     </div>
                   </div>
                 </div>
-              </ScrollReveal>
+              </div>
+          </div>
 
-              {/* Druglikeness Table */}
-              <ScrollReveal delay={0.12}>
-                <div className="border border-[#cde3e9] rounded-xl overflow-hidden bg-white/72">
-                  <div className="px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9]">
-                    Druglikeness
+          {/* ===================== TAB 5: DRUG-LIKENESS & MEDICINAL CHEMISTRY ===================== */}
+          <div className={activeTab === 'druglikeness' ? 'block p-4 space-y-4 text-xs' : 'hidden print:block p-4 space-y-4 text-xs border-t border-[#d5e7ec]'}>
+            <div className="hidden print:block font-bold text-[13px] text-[#0c2235] uppercase tracking-wider">Drug-Likeness &amp; Medicinal Chemistry</div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                {/* Drug-Likeness Rules */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
+                    Drug-Likeness Filters
                   </div>
-                  <div className="divide-y divide-[#d7e8ed] text-[12px]">
-                    <div className="flex justify-between px-3 py-1.5 gap-2">
-                      <span className="text-[#4e6b7f] flex items-center shrink-0">
-                        Lipinski
-                        <InfoTooltip paramKey="lipinski" align="right" />
-                      </span>
-                      <span className={`font-medium text-right ${
-                        mol.druglikeness.lipinski.startsWith('Yes') ? 'text-emerald-800' : 'text-amber-800'
-                      }`}>
-                        {mol.druglikeness.lipinski}
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="flex justify-between items-center px-3.5 py-2 gap-2">
+                      <span className="text-[#27272a] flex items-center">Lipinski Rule of 5 <InfoTooltip paramKey="lipinski" /></span>
+                      <span className="font-semibold text-right text-[#0a0a0a]">
+                        {formatRuleResult(mol.druglikeness.lipinski)}
                       </span>
                     </div>
-                    <div className="flex justify-between px-3 py-1.5 gap-2">
-                      <span className="text-[#4e6b7f] flex items-center shrink-0">
-                        Ghose
-                        <InfoTooltip paramKey="ghose" align="right" />
-                      </span>
-                      <span className="text-[#0f2438] text-right">
-                        {mol.druglikeness.ghose}
-                      </span>
+                    <div className="flex justify-between items-center px-3.5 py-2 gap-2">
+                      <span className="text-[#27272a] flex items-center">Ghose Filter <InfoTooltip paramKey="ghose" /></span>
+                      <span className="font-semibold text-right text-[#0a0a0a]">{formatRuleResult(mol.druglikeness.ghose)}</span>
                     </div>
-                    <div className="flex justify-between px-3 py-1.5 gap-2">
-                      <span className="text-[#4e6b7f] flex items-center shrink-0">
-                        Veber
-                        <InfoTooltip paramKey="veber" align="right" />
-                      </span>
-                      <span className="text-[#0f2438] text-right">
-                        {mol.druglikeness.veber}
-                      </span>
+                    <div className="flex justify-between items-center px-3.5 py-2 gap-2">
+                      <span className="text-[#27272a] flex items-center">Veber Rule <InfoTooltip paramKey="veber" /></span>
+                      <span className="font-semibold text-right text-[#0a0a0a]">{formatRuleResult(mol.druglikeness.veber)}</span>
                     </div>
-                    <div className="flex justify-between px-3 py-1.5 gap-2">
-                      <span className="text-[#4e6b7f] flex items-center shrink-0">
-                        Egan
-                        <InfoTooltip paramKey="egan" align="right" />
-                      </span>
-                      <span className="text-[#0f2438] text-right">
-                        {mol.druglikeness.egan}
-                      </span>
+                    <div className="flex justify-between items-center px-3.5 py-2 gap-2">
+                      <span className="text-[#27272a] flex items-center">Egan Rule <InfoTooltip paramKey="egan" /></span>
+                      <span className="font-semibold text-right text-[#0a0a0a]">{formatRuleResult(mol.druglikeness.egan)}</span>
                     </div>
-                    <div className="flex justify-between px-3 py-1.5 gap-2">
-                      <span className="text-[#4e6b7f] flex items-center shrink-0">
-                        Muegge
-                        <InfoTooltip paramKey="muegge" align="right" />
-                      </span>
-                      <span className="text-[#0f2438] text-right">
-                        {mol.druglikeness.muegge}
-                      </span>
+                    <div className="flex justify-between items-center px-3.5 py-2 gap-2">
+                      <span className="text-[#27272a] flex items-center">Muegge Filter <InfoTooltip paramKey="muegge" /></span>
+                      <span className="font-semibold text-right text-[#0a0a0a]">{formatRuleResult(mol.druglikeness.muegge)}</span>
                     </div>
-                    <div className="px-3 py-2 bg-[#eff8fa]">
-                      <div className="flex justify-between">
-                        <span className="text-[#0f2438] font-semibold flex items-center">
-                          Bioavailability Score
-                          <InfoTooltip paramKey="bioavailability_score" align="right" />
-                        </span>
-                        <span className="font-semibold text-[#0f767a]">
-                          {mol.druglikeness.bioavailability_score}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#4e6b7f] leading-snug mt-0.5">
-                        {mol.druglikeness.bioavailability_rationale}
-                      </div>
+                    <div className="px-3.5 py-2 bg-[#f4f4f5] flex justify-between items-center">
+                      <span className="font-semibold text-[#0a0a0a] flex items-center">
+                        Bioavailability Score <InfoTooltip paramKey="bioavailability_score" />
+                      </span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.druglikeness.bioavailability_score}</span>
                     </div>
                   </div>
                 </div>
-              </ScrollReveal>
 
-              {/* Medicinal Chemistry Table */}
-              <ScrollReveal delay={0.15}>
-                <div className="border border-[#cde3e9] rounded-xl overflow-hidden bg-white/72">
-                  <div className="px-3 py-2 bg-[#eaf4f7]/95 text-[#0f2438] font-semibold tracking-tight text-[12.5px] border-b border-[#cfe3e9]">
+                {/* Medicinal Chemistry Alerts & Complexity */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8]">
                     Medicinal Chemistry
                   </div>
-                  <div className="divide-y divide-[#d7e8ed] text-[12px]">
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#4e6b7f] flex items-center shrink-0">
-                          PAINS
-                          <InfoTooltip paramKey="pains" align="right" />
-                        </span>
-                        <span className={`text-right ${
-                          mol.medicinal_chemistry.pains.startsWith('0') ? 'text-emerald-800' : 'text-rose-700 font-semibold'
-                        }`}>
-                          {mol.medicinal_chemistry.pains}
+                  <div className="divide-y divide-[#e4e4e7]">
+                    <div className="px-3.5 py-2">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-[#27272a] flex items-center">PAINS Alerts <InfoTooltip paramKey="pains" /></span>
+                        <span className="font-semibold text-right text-[#0a0a0a]">
+                          {formatAlertResult(mol.medicinal_chemistry.pains)}
                         </span>
                       </div>
+                      {mol.medicinal_chemistry.pains_details.length > 0 && (
+                        <ul className="mt-1 text-[11px] text-[#27272a] list-disc pl-4">
+                          {mol.medicinal_chemistry.pains_details.map((d, i) => <li key={i}>{d}</li>)}
+                        </ul>
+                      )}
                     </div>
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#4e6b7f] flex items-center shrink-0">
-                          Brenk
-                          <InfoTooltip paramKey="brenk" align="right" />
-                        </span>
-                        <span className={`text-right ${
-                          mol.medicinal_chemistry.brenk.startsWith('0') ? 'text-emerald-800' : 'text-amber-800 font-medium'
-                        }`}>
-                          {mol.medicinal_chemistry.brenk}
+                    <div className="px-3.5 py-2">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-[#27272a] flex items-center">Brenk Alerts <InfoTooltip paramKey="brenk" /></span>
+                        <span className="font-semibold text-right text-[#0a0a0a]">
+                          {formatAlertResult(mol.medicinal_chemistry.brenk)}
                         </span>
                       </div>
+                      {mol.medicinal_chemistry.brenk_details.length > 0 && (
+                        <ul className="mt-1 text-[11px] text-[#27272a] list-disc pl-4">
+                          {mol.medicinal_chemistry.brenk_details.map((d, i) => <li key={i}>{d}</li>)}
+                        </ul>
+                      )}
                     </div>
-                    <div className="flex justify-between px-3 py-1.5 gap-2">
-                      <span className="text-[#4e6b7f] flex items-center shrink-0">
-                        Leadlikeness
-                        <InfoTooltip paramKey="leadlikeness" align="right" />
-                      </span>
-                      <span className="text-[#0f2438] text-right">
-                        {mol.medicinal_chemistry.leadlikeness}
-                      </span>
+                    <div className="flex justify-between items-center px-3.5 py-2 gap-2">
+                      <span className="text-[#27272a] flex items-center">Lead-Likeness <InfoTooltip paramKey="leadlikeness" /></span>
+                      <span className="font-semibold text-right text-[#0a0a0a]">{formatRuleResult(mol.medicinal_chemistry.leadlikeness)}</span>
                     </div>
-                    <div className="px-3 py-1.5">
-                      <div className="flex justify-between">
-                        <span className="text-[#4e6b7f] flex items-center">
-                          Synthetic accessibility
-                          <InfoTooltip paramKey="synthetic_accessibility" align="right" />
-                        </span>
-                        <span className="text-[#0f2438] font-medium">
-                          {mol.medicinal_chemistry.synthetic_accessibility} / 10
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#5d788c] leading-snug mt-0.5">
-                        {mol.medicinal_chemistry.sa_rationale}
-                      </div>
+                    <div className="px-3.5 py-2 flex justify-between items-center">
+                      <span className="text-[#27272a] flex items-center">Synthetic Accessibility <InfoTooltip paramKey="synthetic_accessibility" /></span>
+                      <span className="font-semibold text-[#0a0a0a]">{mol.medicinal_chemistry.synthetic_accessibility} / 10</span>
                     </div>
                   </div>
                 </div>
-              </ScrollReveal>
-            </div>
+
+                {/* Bioavailability Radar */}
+                <div className="lg:col-span-4 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden flex flex-col items-center">
+                  <div className="w-full px-3.5 py-2 bg-[#f4f4f5] text-[#0a0a0a] font-semibold text-[12px] border-b border-[#d4d4d8] text-center">
+                    Bioavailability Radar
+                  </div>
+                  <div className="p-2.5">
+                    <BioavailabilityRadar radarData={mol.radar} compoundName={mol.compound_name} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Collapsible Model Provenance */}
+              <div className="bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowProvenance((v) => !v)}
+                  className="w-full px-3.5 py-2 bg-[#f4f4f5] flex items-center justify-between text-[12px] font-semibold text-[#0a0a0a] cursor-pointer hover:bg-[#ececef]"
+                >
+                  <span>Model Provenance ({mol.provenance.length})</span>
+                  {showProvenance ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                </button>
+                {showProvenance && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-[11.5px]">
+                      <thead className="bg-[#f4f4f5] text-[#0a0a0a] border-y border-[#d4d4d8]">
+                        <tr>
+                          <th className="py-1.5 px-3 font-semibold">Parameter</th>
+                          <th className="py-1.5 px-3 font-semibold">Value</th>
+                          <th className="py-1.5 px-3 font-semibold">Method &amp; Citation</th>
+                          <th className="py-1.5 px-3 font-semibold">Confidence</th>
+                          <th className="py-1.5 px-3 font-semibold">Scope</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e4e4e7]">
+                        {mol.provenance.map((p, idx) => (
+                          <tr key={idx}>
+                            <td className="py-1.5 px-3 font-medium text-[#0a0a0a]">{p.parameter}</td>
+                            <td className="py-1.5 px-3 font-sans text-[#0a0a0a] font-semibold">{p.value}</td>
+                            <td className="py-1.5 px-3 text-[#27272a]">
+                              <div>{p.model}</div>
+                              <div className="text-[11px] text-[#3f3f46]">{p.reference}</div>
+                            </td>
+                            <td className="py-1.5 px-3 text-[#27272a]">{p.confidence}</td>
+                            <td className="py-1.5 px-3 text-[#3f3f46]">{p.limitations}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
           </div>
 
-          {/* Scientific References Footer in Report */}
-          <div className="glass-toolbar px-4 py-2 border-t border-[#d5e7ec] text-[11px] text-[#537083] leading-relaxed">
-            <p className="mb-0.5">
-              <strong className="text-[#163246]">Peer-reviewed citations:</strong> Wildman &amp; Crippen (1999) WLOGP; Moriguchi et al. (1992/1994) MLOGP; Mannhold et al. (2009) LogP; Delaney (2004) ESOL; Ali et al. (2012) MP-free Solubility; Daina &amp; Zoete (2016) BOILED-Egg; Didziapetris et al. (2003) P-gp Rule of 4; Potts &amp; Guy (1992) Skin Log Kp; Martin (2005) Bioavailability; Ertl &amp; Schuffenhauer (2009) SA Score.
-            </p>
-            <p>
-              RDKit Open-Source Cheminformatics WebAssembly.
-            </p>
-          </div>
         </motion.div>
       )}
 
@@ -1082,7 +1129,7 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
         >
           <div
             className="glass-panel-strong p-5 rounded-2xl max-w-lg w-full flex flex-col items-center font-sans"
-            onClick={e => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
           >
             <div className="w-full flex justify-between items-center pb-3 mb-4 border-b border-[#cfe3e9]">
               <h3 className="font-bold text-[15px] tracking-tight text-[#0c2235]">{mol.compound_name}</h3>
@@ -1090,7 +1137,6 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
                 type="button"
                 onClick={() => setZoomStructureModal(false)}
                 className="glass-btn px-3 py-1 rounded-lg text-[12px] font-medium cursor-pointer"
-                aria-label="Close"
               >
                 Close
               </button>
@@ -1100,7 +1146,7 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
               dangerouslySetInnerHTML={{ __html: mol.structure_svg }}
             />
             <div className="w-full mt-4 pt-3 border-t border-[#cfe3e9] flex flex-col gap-2.5">
-              <div className="text-[12.5px] text-[#0c2235] font-mono break-all select-all">
+              <div className="text-[12.5px] text-[#0c2235] font-sans break-all select-all">
                 {mol.canonical_smiles}
               </div>
               <div className="flex items-center justify-between pt-1 text-xs">
@@ -1115,7 +1161,7 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
                   {mol.molblock && (
                     <button
                       type="button"
-                      onClick={handleDownloadMolfile}
+                      onClick={() => handleDownloadMolfile('mol')}
                       className="glass-btn h-8 px-3 rounded-lg text-[12px] font-medium cursor-pointer"
                     >
                       Save .MOL
@@ -1136,4 +1182,4 @@ export const ResultsReport: React.FC<ResultsReportProps> = ({
       )}
     </div>
   );
-};
+});

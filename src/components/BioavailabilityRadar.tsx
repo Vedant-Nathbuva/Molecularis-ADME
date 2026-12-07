@@ -14,7 +14,7 @@ interface BioavailabilityRadarProps {
   compoundName?: string;
 }
 
-export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = ({ radarData }) => {
+export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = React.memo(({ radarData }) => {
   const [hoveredAxis, setHoveredAxis] = useState<string | null>(null);
   const prefersReduced = useReducedMotion();
 
@@ -126,17 +126,17 @@ export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = ({ rada
 
   const getStatusMeta = (key: string, status: ReturnType<typeof getBioavailabilityRadarAxisStatus>) => {
     if (status === 'optimal') {
-      return { label: 'Optimal bioavailability range', className: 'text-emerald-300' };
+      return { label: 'Optimal range', className: 'text-[#0a0a0a]' };
     }
     if (status === 'high_solubility') {
-      return { label: 'Highly water-soluble (Log S > 0; ≥ -6)', className: 'text-teal-300' };
+      return { label: 'Highly soluble (Log S ≥ -6)', className: 'text-[#0a0a0a]' };
     }
     if (status === 'below_min') {
-      if (key === 'insolu') return { label: 'Below optimal (poorly soluble, Log S < -6)', className: 'text-rose-300' };
-      if (key === 'insatu') return { label: 'Below optimal (excess sp2 flatness, < 0.25)', className: 'text-rose-300' };
-      return { label: 'Below optimal minimum', className: 'text-rose-300' };
+      if (key === 'insolu') return { label: 'Poorly soluble (Log S < -6)', className: 'text-[#1f1f1f]' };
+      if (key === 'insatu') return { label: 'Below optimal (< 0.25)', className: 'text-[#1f1f1f]' };
+      return { label: 'Below optimal minimum', className: 'text-[#1f1f1f]' };
     }
-    return { label: 'Above optimal maximum', className: 'text-rose-300' };
+    return { label: 'Above optimal maximum', className: 'text-[#1f1f1f]' };
   };
 
   return (
@@ -167,8 +167,7 @@ export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = ({ rada
           {/* Optimal Oral Bioavailability Pink Annulus (true even-odd ring, crisp bounds) */}
           <motion.g
             initial={prefersReduced ? false : { opacity: 0, scale: 0.96 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true, amount: 0.1 }}
+            animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
             style={{ transformOrigin: `${cx}px ${cy}px` }}
           >
@@ -215,8 +214,7 @@ export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = ({ rada
           {/* Molecule's actual property polygon & nodes */}
           <motion.g
             initial={prefersReduced ? false : { opacity: 0, scale: 0.93 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true, amount: 0.1 }}
+            animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.46, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
             style={{ transformOrigin: `${cx}px ${cy}px` }}
           >
@@ -299,22 +297,15 @@ export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = ({ rada
 
         {/* Dynamic Scientific Tooltip on Hover */}
         {hoveredAxis && hoveredItem && hoveredStatus && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 bg-[#0c2235]/95 border border-[#2a546a] text-white font-sans px-2.5 py-1.5 rounded-lg text-[11px] shadow pointer-events-none whitespace-nowrap z-30">
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_4px_14px_rgba(0,0,0,0.12)] text-[#111111] font-sans px-2.5 py-2 text-[11px] pointer-events-none whitespace-nowrap z-30">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-teal-300">{hoveredItem.name}:</span>
-              <span className="font-sans text-cyan-200 font-medium">
+              <span className="font-semibold text-[#0a0a0a]">{hoveredItem.name}:</span>
+              <span className="font-semibold text-[#0a0a0a]">
                 {formatRadarAxisValue(hoveredAxis, hoveredItem.value)} {hoveredItem.unit}
               </span>
             </div>
-            <div className={`text-[10.5px] font-medium ${getStatusMeta(hoveredAxis, hoveredStatus).className}`}>
+            <div className={`text-[11px] mt-0.5 ${getStatusMeta(hoveredAxis, hoveredStatus).className}`}>
               {getStatusMeta(hoveredAxis, hoveredStatus).label}
-            </div>
-            <div className="text-slate-300 text-[10.5px]">
-              Descriptor: {hoveredItem.descriptor_used}
-            </div>
-            <div className="text-slate-400 text-[10.5px]">
-              Optimal band: {hoveredItem.min} to {hoveredItem.max}
-              {hoveredAxis === 'insolu' ? ' (≥ -6 favorable)' : ''}
             </div>
           </div>
         )}
@@ -326,4 +317,4 @@ export const BioavailabilityRadar: React.FC<BioavailabilityRadarProps> = ({ rada
       </div>
     </div>
   );
-};
+});

@@ -1,11 +1,10 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, ArrowRight, FlaskConical, Cpu } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FlaskConical } from 'lucide-react';
 import { MolecularExploration3D } from './MolecularExploration3D';
 
 interface ExplorationHubProps {
   onSelectAdme: () => void;
-  onSelectQsar: () => void;
   onBackHome: () => void;
 }
 
@@ -13,7 +12,6 @@ const GLASS_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 export const ExplorationHub: React.FC<ExplorationHubProps> = ({
   onSelectAdme,
-  onSelectQsar,
   onBackHome,
 }) => {
   const prefersReduced = useReducedMotion();
@@ -80,7 +78,7 @@ export const ExplorationHub: React.FC<ExplorationHubProps> = ({
           </p>
         </motion.div>
 
-        <div className="w-full max-w-[1040px] mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+        <div className="w-full max-w-[504px] mx-auto">
           {/* Card 1: ADME Analysis */}
           <motion.button
             type="button"
@@ -133,65 +131,6 @@ export const ExplorationHub: React.FC<ExplorationHubProps> = ({
             <div className="mt-6 pt-3.5 border-t border-[#cbe2e9] flex items-center justify-between">
               <span className="text-[13px] font-semibold text-[#0d7a7f]">
                 Open ADME Workbench
-              </span>
-              <span className="w-8 h-8 rounded-full bg-white border border-[#b6dae4] flex items-center justify-center text-[#0d7a7f] group-hover:bg-[#0d7a7f] group-hover:text-white group-hover:border-[#0d7a7f] transition-colors">
-                <ArrowRight className="w-4 h-4" />
-              </span>
-            </div>
-          </motion.button>
-
-          {/* Card 2: QSAR Modelling */}
-          <motion.button
-            type="button"
-            onClick={onSelectQsar}
-            initial={prefersReduced ? false : { opacity: 0, y: 18, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.5, delay: 0.14, ease: GLASS_EASE }}
-            whileHover={prefersReduced ? undefined : { y: -4, scale: 1.008 }}
-            whileTap={prefersReduced ? undefined : { scale: 0.992 }}
-            className="group text-left rounded-[22px] p-6 sm:p-7 border border-[#96cbd9]/80 transition-all cursor-pointer flex flex-col justify-between min-h-[290px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0d7a7f]"
-            style={{
-              background:
-                'linear-gradient(155deg, rgba(255, 255, 255, 0.89) 0%, rgba(242, 250, 252, 0.84) 60%, rgba(232, 248, 250, 0.86) 100%)',
-              boxShadow:
-                'inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 18px 42px -12px rgba(14, 68, 86, 0.18), 0 4px 12px -2px rgba(14, 68, 86, 0.07)',
-            }}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-3 mb-5">
-                <div
-                  className="w-11 h-11 rounded-xl flex items-center justify-center border border-[#a9d5e2] text-[#0d7a7f]"
-                  style={{
-                    background: 'linear-gradient(180deg, #ffffff 0%, #eaf7f9 100%)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.95), 0 4px 10px -2px rgba(13,122,127,0.14)',
-                  }}
-                >
-                  <Cpu className="w-5 h-5" />
-                </div>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0d7a7f]">
-                  Target Bioactivity ML
-                </span>
-              </div>
-
-              <h2 className="text-[21px] sm:text-[23px] font-bold tracking-tight text-[#0c2235] group-hover:text-[#0d7a7f] transition-colors mb-2.5">
-                QSAR Modelling
-              </h2>
-
-              <p className="text-[13.5px] text-[#2e4b5f] leading-relaxed mb-5">
-                Predict quantitative target potency (pIC50, pKi, pEC50, pKd, MIC) and active/inactive probability across curated ChEMBL &amp; MoleculeNet models with Bemis–Murcko scaffold validation and applicability domain diagnostics.
-              </p>
-
-              <div className="grid grid-cols-2 gap-2 text-[11.5px] text-[#3a596e] pt-3 border-t border-[#cbe2e9]">
-                <div>ECFP4 + MACCS + RDKit</div>
-                <div>Leverage &amp; Tanimoto AD</div>
-                <div>CSV Batch Screening</div>
-                <div>5-Fold Scaffold CV</div>
-              </div>
-            </div>
-
-            <div className="mt-6 pt-3.5 border-t border-[#cbe2e9] flex items-center justify-between">
-              <span className="text-[13px] font-semibold text-[#0d7a7f]">
-                Open QSAR Engine
               </span>
               <span className="w-8 h-8 rounded-full bg-white border border-[#b6dae4] flex items-center justify-center text-[#0d7a7f] group-hover:bg-[#0d7a7f] group-hover:text-white group-hover:border-[#0d7a7f] transition-colors">
                 <ArrowRight className="w-4 h-4" />

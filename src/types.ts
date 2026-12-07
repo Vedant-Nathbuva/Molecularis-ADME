@@ -151,13 +151,83 @@ export interface BoiledEggData {
   marker_color: string;
 }
 
+export interface Atom3D {
+  id: number;
+  element: string;
+  x: number;
+  y: number;
+  z: number;
+  formalCharge: number;
+  implicitHs: number;
+  isAromatic?: boolean;
+}
+
+export interface Bond3D {
+  id: number;
+  a: number;
+  b: number;
+  order: 1 | 2 | 3;
+  isAromatic?: boolean;
+}
+
+export interface FunctionalGroupHit {
+  id: string;
+  name: string;
+  category: string;
+  atomIndices: number[];
+  bondIndices: number[];
+  description: string;
+}
+
+export type GeometrySourceType =
+  | 'Computed 3D Conformer (OpenChemLib)'
+  | 'MMFF94s Force-Field Minimized (Computed)'
+  | 'Imported 3D Coordinates (.mol/.sdf)'
+  | 'Interactive 3D Workspace Edit';
+
+export interface MolecularProfileData {
+  compoundName: string;
+  canonicalSmiles: string;
+  formula: string;
+  molecularWeight: number;
+  exactMass: number;
+  atomCount: number;
+  heavyAtomCount: number;
+  bondCount: number;
+  formalCharge: number;
+  tpsa: number;
+  wlogp: number;
+  hbd: number;
+  hba: number;
+  rotatableBonds: number;
+  ringCount: number;
+  aromaticRingCount: number;
+  fractionCsp3: number;
+  functionalGroups: FunctionalGroupHit[];
+  atoms3d: Atom3D[];
+  bonds3d: Bond3D[];
+  molblock3d: string;
+  sdf3d: string;
+  svg2d: string;
+  hasInorganicAtoms: boolean;
+  inorganicElements: string[];
+  hasRadicals: boolean;
+  geometrySource: GeometrySourceType;
+  geometryDisclaimer: string;
+  initialEnergyKcalMol?: number | null;
+  minimizedEnergyKcalMol?: number | null;
+  optimizationWarning?: string | null;
+}
+
 export interface MoleculeAnalysis {
   compound_name: string;
   input_smiles: string;
   canonical_smiles: string;
   inchi?: string;
   molblock?: string;
+  molblock3d?: string;
   structure_svg: string;
+  functional_groups?: FunctionalGroupHit[];
   applicability_domain: ApplicabilityDomainInfo;
   scientific_notes: ScientificNote[];
   physicochemical: PhysicochemicalProperties;

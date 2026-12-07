@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { MoleculeAnalysis } from '../types';
-import { Download, Eye, ArrowUpDown } from 'lucide-react';
 
 interface BatchSummaryTableProps {
   molecules: MoleculeAnalysis[];
@@ -11,7 +10,7 @@ interface BatchSummaryTableProps {
 
 type SortField = 'name' | 'mw' | 'logp' | 'esol' | 'sa' | 'bioavail';
 
-export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = ({
+export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = React.memo(({
   molecules,
   selectedIndex,
   onSelectIndex,
@@ -72,19 +71,13 @@ export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = ({
     <div className="glass-panel w-full rounded-2xl overflow-hidden">
       {/* Table Header Bar */}
       <div className="glass-toolbar flex items-center justify-between h-12 px-4 border-b border-[#c8e2ea] text-xs font-sans">
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-[15px] text-[#0c2235] tracking-tight">Comparative Analysis Matrix</span>
-          <span className="text-[12px] text-[#537083]">({molecules.length} molecules)</span>
-        </div>
-        <div className="text-[12px] text-[#537083] hidden sm:block">
-          Select any row to inspect full ADME sheet
-        </div>
+        <span className="font-bold text-[15px] text-[#0c2235] tracking-tight">Comparative Analysis Matrix</span>
       </div>
 
       {/* Responsive Table */}
-      <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-        <table className="w-full text-left border-collapse text-[12px] font-sans">
-          <thead className="bg-[#e8f4f7]/95 backdrop-blur-sm text-[#17364c] font-semibold sticky top-0 z-10 border-b border-[#c5e0e7] select-none text-[12px]">
+      <div className="overflow-x-auto max-h-[600px] overflow-y-auto smooth-scroll-pane bg-[#fafafa] border-t border-[#d4d4d8]">
+        <table className="w-full text-left border-collapse text-[12px] font-sans text-[#111111]">
+          <thead className="bg-[#f4f4f5] text-[#0a0a0a] font-semibold sticky top-0 z-10 border-b border-[#d4d4d8] select-none text-[12px]">
             <tr>
               <th className="py-2.5 px-2.5 w-10 text-center">#</th>
               <th className="py-2.5 px-2.5 w-16 text-center">Structure</th>
@@ -92,38 +85,26 @@ export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = ({
                 className="py-2.5 px-2.5 cursor-pointer hover:bg-[#d8eef2]/70 transition-colors"
                 onClick={() => handleSort('name')}
               >
-                <div className="flex items-center gap-1">
-                  <span>Compound</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#68879b]" />
-                </div>
+                <span>Compound{sortField === 'name' ? (sortAsc ? ' ↑' : ' ↓') : ''}</span>
               </th>
               <th className="py-2.5 px-2.5">Domain</th>
               <th
                 className="py-2.5 px-2.5 cursor-pointer hover:bg-[#d8eef2]/70 transition-colors text-right"
                 onClick={() => handleSort('mw')}
               >
-                <div className="flex items-center justify-end gap-1">
-                  <span>MW (g/mol)</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#68879b]" />
-                </div>
+                <span>MW (g/mol){sortField === 'mw' ? (sortAsc ? ' ↑' : ' ↓') : ''}</span>
               </th>
               <th
                 className="py-2.5 px-2.5 cursor-pointer hover:bg-[#d8eef2]/70 transition-colors text-right"
                 onClick={() => handleSort('logp')}
               >
-                <div className="flex items-center justify-end gap-1">
-                  <span>Consensus LogP</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#68879b]" />
-                </div>
+                <span>Consensus LogP{sortField === 'logp' ? (sortAsc ? ' ↑' : ' ↓') : ''}</span>
               </th>
               <th
                 className="py-2.5 px-2.5 cursor-pointer hover:bg-[#d8eef2]/70 transition-colors"
                 onClick={() => handleSort('esol')}
               >
-                <div className="flex items-center gap-1">
-                  <span>ESOL Solubility</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#68879b]" />
-                </div>
+                <span>ESOL Solubility{sortField === 'esol' ? (sortAsc ? ' ↑' : ' ↓') : ''}</span>
               </th>
               <th className="py-2.5 px-2.5 text-center">GI Abs.</th>
               <th className="py-2.5 px-2.5 text-center">BBB</th>
@@ -133,151 +114,119 @@ export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = ({
                 className="py-2.5 px-2.5 cursor-pointer hover:bg-[#d8eef2]/70 transition-colors text-center"
                 onClick={() => handleSort('bioavail')}
               >
-                <div className="flex items-center justify-center gap-1">
-                  <span>Bioavail.</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#68879b]" />
-                </div>
+                <span>Bioavail.{sortField === 'bioavail' ? (sortAsc ? ' ↑' : ' ↓') : ''}</span>
               </th>
               <th className="py-2.5 px-2.5">Alerts</th>
               <th
                 className="py-2.5 px-2.5 cursor-pointer hover:bg-[#d8eef2]/70 transition-colors text-right"
                 onClick={() => handleSort('sa')}
               >
-                <div className="flex items-center justify-end gap-1">
-                  <span>SA Score</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#68879b]" />
-                </div>
+                <span>SA Score{sortField === 'sa' ? (sortAsc ? ' ↑' : ' ↓') : ''}</span>
               </th>
               <th className="py-2.5 px-2 text-center w-20">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#d7e8ed]">
+          <tbody className="divide-y divide-[#e4e4e7]">
             {sortedMolecules.map(({ m, originalIdx }, rank) => {
               const isSelected = originalIdx === selectedIndex;
               const domainStatus = m.applicability_domain.status;
+              const lipinskiMatch = m.druglikeness.lipinski.trim().match(/^(Yes|No);\s*(\d+\s+violations?):\s*(.+)$/i);
+              const lipinskiDisplay =
+                m.druglikeness.lipinski.trim() === 'Yes; 0 violation'
+                  ? 'Yes'
+                  : lipinskiMatch
+                  ? `${lipinskiMatch[1]} (${lipinskiMatch[2]}: ${lipinskiMatch[3].replace(/([A-Za-z0-9])(<=|>=|<|>)(-?[A-Za-z0-9])/g, '$1 $2 $3')})`
+                  : m.druglikeness.lipinski;
+              const painsVal = m.medicinal_chemistry.pains === '0 alert' ? '0' : m.medicinal_chemistry.pains;
+              const brenkVal = m.medicinal_chemistry.brenk === '0 alert' ? '0' : m.medicinal_chemistry.brenk;
               return (
                 <tr
                   key={originalIdx}
                   onClick={() => onSelectIndex(originalIdx)}
-                  className={`hover:bg-[#edf7f9]/85 transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#dff2f3]/80'
-                      : rank % 2 === 0
-                      ? 'bg-white/70'
-                      : 'bg-[#f4fafc]/55'
+                  className={`hover:bg-[#f4f4f5] transition-colors cursor-pointer ${
+                    isSelected ? 'bg-[#f4f4f5]' : 'bg-[#fafafa]'
                   }`}
                 >
                   {/* Rank */}
-                  <td className="py-1.5 px-2.5 text-center text-[#68879b]">
+                  <td className="py-2 px-2.5 text-center text-[#3f3f46]">
                     {rank + 1}
                   </td>
 
                   {/* 2D Preview */}
-                  <td className="py-1 px-2 text-center">
+                  <td className="py-1.5 px-2 text-center">
                     <div
-                      className="w-12 h-10 mx-auto overflow-hidden bg-white border border-[#cde3e9] rounded-md flex items-center justify-center"
+                      className="w-12 h-10 mx-auto overflow-hidden bg-white border border-[#d4d4d8] rounded-none flex items-center justify-center"
                       dangerouslySetInnerHTML={{ __html: m.structure_svg }}
                     />
                   </td>
 
-                  {/* Compound Name & Formula */}
-                  <td className="py-1.5 px-2.5">
-                    <div className={`font-semibold text-[12.5px] ${isSelected ? 'text-[#0f767a]' : 'text-[#0f2438]'}`}>
+                  {/* Compound Name */}
+                  <td className="py-2 px-2.5">
+                    <div className="font-semibold text-[12px] text-[#0a0a0a]">
                       {m.compound_name}
-                    </div>
-                    <div className="text-[11px] text-[#5d788c]">
-                      {m.physicochemical.formula}
                     </div>
                   </td>
 
                   {/* Applicability Domain */}
-                  <td className="py-1.5 px-2.5 text-[11.5px]">
-                    <span className={`font-semibold ${
-                      domainStatus === 'In Domain'
-                        ? 'text-[#0f767a]'
-                        : domainStatus === 'Borderline'
-                        ? 'text-amber-700'
-                        : 'text-rose-700'
-                    }`}>
+                  <td className="py-1.5 px-2.5">
+                    <span className="inline-flex items-center px-2 py-0.5 bg-[#fafafa] border border-[#d4d4d8] rounded-none shadow-[0_2px_6px_rgba(0,0,0,0.08)] font-sans text-[11px] font-semibold text-[#0a0a0a] whitespace-nowrap">
                       {domainStatus}
                     </span>
                   </td>
 
                   {/* MW */}
-                  <td className="py-1.5 px-2.5 text-right text-[#173247]">
+                  <td className="py-2 px-2.5 text-right font-medium text-[#0a0a0a]">
                     {m.physicochemical.molecular_weight.toFixed(2)}
                   </td>
 
                   {/* Consensus LogP */}
-                  <td className="py-1.5 px-2.5 text-right text-[#173247]">
+                  <td className="py-2 px-2.5 text-right font-medium text-[#0a0a0a]">
                     {m.lipophilicity.consensus_logp.toFixed(2)}
                   </td>
 
                   {/* ESOL Solubility */}
-                  <td className="py-1.5 px-2.5">
-                    <div className="text-[#173247]">
+                  <td className="py-2 px-2.5">
+                    <div className="font-semibold text-[#0a0a0a]">
                       {m.water_solubility.esol.logs !== null ? m.water_solubility.esol.logs.toFixed(2) : 'N/A'}
                     </div>
-                    <div className="text-[11px] text-emerald-800">
+                    <div className="text-[11px] text-[#27272a]">
                       {m.water_solubility.esol.class_name}
                     </div>
                   </td>
 
                   {/* GI Absorption */}
-                  <td className="py-1.5 px-2.5 text-center">
-                    <span className={`font-semibold ${
-                      m.pharmacokinetics.gi_absorption === 'High'
-                        ? 'text-emerald-800'
-                        : m.pharmacokinetics.gi_absorption.startsWith('Indeterminate')
-                        ? 'text-amber-700'
-                        : 'text-rose-800'
-                    }`}>
-                      {m.pharmacokinetics.gi_absorption}
-                    </span>
+                  <td className="py-2 px-2.5 text-center font-semibold text-[#0a0a0a]">
+                    {m.pharmacokinetics.gi_absorption}
                   </td>
 
                   {/* BBB */}
-                  <td className="py-1.5 px-2.5 text-center">
-                    <span className={`text-[12px] font-semibold ${
-                      m.pharmacokinetics.bbb_permeant === 'Yes'
-                        ? 'text-amber-800'
-                        : m.pharmacokinetics.bbb_permeant.startsWith('Indeterminate')
-                        ? 'text-amber-700'
-                        : 'text-[#5d788c]'
-                    }`}>
-                      {m.pharmacokinetics.bbb_permeant}
-                    </span>
+                  <td className="py-2 px-2.5 text-center font-semibold text-[#0a0a0a]">
+                    {m.pharmacokinetics.bbb_permeant}
                   </td>
 
                   {/* P-gp */}
-                  <td className="py-1.5 px-2.5 text-center">
-                    <span className={`text-[12px] ${
-                      m.pharmacokinetics.pgp_substrate === 'Yes' ? 'text-[#0f767a] font-semibold' : 'text-[#5d788c]'
-                    }`}>
-                      {m.pharmacokinetics.pgp_substrate}
-                    </span>
+                  <td className="py-2 px-2.5 text-center font-medium text-[#0a0a0a]">
+                    {m.pharmacokinetics.pgp_substrate}
                   </td>
 
                   {/* Lipinski */}
-                  <td className="py-1.5 px-2.5 text-[11.5px]">
-                    <span className={m.druglikeness.lipinski.startsWith('Yes') ? 'text-emerald-800' : 'text-amber-800'}>
-                      {m.druglikeness.lipinski}
-                    </span>
+                  <td className="py-2 px-2.5 text-[11.5px] font-medium text-[#0a0a0a]">
+                    {lipinskiDisplay}
                   </td>
 
                   {/* Bioavailability Score */}
-                  <td className="py-1.5 px-2.5 text-center font-semibold text-[#0f2438]">
+                  <td className="py-2 px-2.5 text-center font-semibold text-[#0a0a0a]">
                     {m.druglikeness.bioavailability_score}
                   </td>
 
                   {/* Alerts (PAINS & Brenk) */}
-                  <td className="py-1.5 px-2.5 text-[11.5px]">
-                    <div>PAINS: {m.medicinal_chemistry.pains.startsWith('0') ? <span className="text-emerald-700">0</span> : <span className="text-rose-700 font-semibold">{m.medicinal_chemistry.pains}</span>}</div>
-                    <div>Brenk: {m.medicinal_chemistry.brenk.startsWith('0') ? <span className="text-emerald-700">0</span> : <span className="text-amber-700">{m.medicinal_chemistry.brenk}</span>}</div>
+                  <td className="py-2 px-2.5 text-[11.5px] text-[#27272a]">
+                    <div>PAINS: <span className="font-semibold text-[#0a0a0a]">{painsVal}</span></div>
+                    <div>Brenk: <span className="font-semibold text-[#0a0a0a]">{brenkVal}</span></div>
                   </td>
 
                   {/* SA Score */}
-                  <td className="py-1.5 px-2.5 text-right font-medium text-[#173247]">
+                  <td className="py-2 px-2.5 text-right font-semibold text-[#0a0a0a]">
                     {m.medicinal_chemistry.synthetic_accessibility}
                   </td>
 
@@ -287,19 +236,17 @@ export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenDetailedCard(originalIdx)}
-                        className="glass-btn p-1 hover:text-[#0f767a] rounded-md cursor-pointer"
-                        title="Open detailed sheet"
+                        className="glass-btn px-2 py-0.5 text-[11px] font-medium hover:text-[#0f767a] rounded-md cursor-pointer"
                       >
-                        <Eye className="w-3.5 h-3.5" />
+                        View
                       </button>
                       {m.molblock && (
                         <button
                           type="button"
                           onClick={() => handleDownloadMol(m)}
-                          className="glass-btn p-1 hover:text-[#0f767a] rounded-md cursor-pointer"
-                          title="Download MDL Molfile (.mol)"
+                          className="glass-btn px-2 py-0.5 text-[11px] font-medium hover:text-[#0f767a] rounded-md cursor-pointer"
                         >
-                          <Download className="w-3.5 h-3.5" />
+                          .MOL
                         </button>
                       )}
                     </div>
@@ -312,4 +259,4 @@ export const BatchSummaryTable: React.FC<BatchSummaryTableProps> = ({
       </div>
     </div>
   );
-};
+});

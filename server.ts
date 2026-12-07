@@ -4,15 +4,10 @@ import { fileURLToPath } from 'url';
 import { analyzeMoleculeWASM, parseInputLines } from './server/rdkit_engine.ts';
 import { runValidationSuite } from './server/validation_suite.ts';
 import {
-  depictSmilesForQsar,
-  getQsarEngineStatuses,
-  loadAllQsarCatalog,
-  runQsarBatchAnalysis,
-} from './server/qsar/qsar_engine.ts';
-import { retrieveCompoundsFromDatabase, searchDatabaseTargets } from './server/qsar/db_retriever.ts';
-import { cancelScreeningJob, getScreeningJobStatus, startScreeningJob } from './server/qsar/job_manager.ts';
-import { runQsarValidationSuite } from './server/qsar/qsar_validation.ts';
-import type { CompoundDatabaseSource } from './server/qsar/types.ts';
+  analyzeEdited3DGraph,
+  optimize3DGeometryMMFF94,
+  parseInputTo3DProfile,
+} from './server/molecule_3d_service.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -103,180 +98,44 @@ app.post('/api/analyze', async (req, res) => {
   }
 });
 
-// QSAR Modeling Engine API Endpoints
-app.get('/api/qsar/models', async (_req, res) => {
+// Endpoint: Parse SMILES, .mol, or .sdf into 3D coordinates + Molecular Profile
+app.post('/api/molecule/from-input', async (req, res) => {
   try {
-    const models = await loadAllQsarCatalog();
-    res.json({
-      success: true,
-      models,
-      engine_statuses: getQsarEngineStatuses(true),
-    });
-  } catch (error: any) {
-    console.error('QSAR model catalog error:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message || 'Failed to load QSAR models.',
-    });
-  }
-});
-
-app.get('/api/qsar/validation', async (_req, res) => {
-  try {
-    const report = await runQsarValidationSuite(true);
-    res.json({ success: true, report });
-  } catch (error: any) {
-    console.error('QSAR validation error:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message || 'QSAR validation failed.',
-    });
-  }
-});
-
-app.get('/api/qsar/db/targets', async (req, res) => {
-  try {
-    const source = String(req.query.source || 'chembl').toLowerCase() as CompoundDatabaseSource;
-    const q = String(req.query.q || '').trim();
-    if (!['chembl', 'pubchem', 'ochem'].includes(source)) {
-      return res.status(400).json({ success: false, error: 'Unsupported database source. Use chembl, pubchem, or ochem.' });
-    }
-    const result = await searchDatabaseTargets(source, q);
-    res.json(result);
-  } catch (error: any) {
-    console.error('QSAR database target search error:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message || 'Database target search failed.',
-    });
-  }
-});
-
-app.post('/api/qsar/db/compounds', async (req, res) => {
-  try {
-    const { source, targetId, maxCompounds } = req.body || {};
-    if (!source || !targetId) {
-      return res.status(400).json({ success: false, error: 'Both database source and targetId are required.' });
-    }
-    const compounds = await retrieveCompoundsFromDatabase({
-      source: String(source).toLowerCase() as CompoundDatabaseSource,
-      targetId: String(targetId),
-      maxCompounds: Number(maxCompounds) || 250,
-    });
-    res.json({
-      success: true,
-      source,
-      targetId,
-      count: compounds.length,
-      compounds,
-    });
-  } catch (error: any) {
-    console.error('QSAR database compound retrieval error:', error);
-    res.status(400).json({
-      success: false,
-      error: error.message || 'Compound retrieval failed.',
-    });
-  }
-});
-
-app.post('/api/qsar/depict', async (req, res) => {
-  try {
-    const { smiles } = req.body || {};
-    if (!smiles) {
-      return res.status(400).json({ success: false, error: 'SMILES string required.' });
-    }
-    const depicted = await depictSmilesForQsar(String(smiles));
-    res.json({ success: true, ...depicted });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message || 'Depiction failed.' });
-  }
-});
-
-app.post('/api/qsar/screen', (req, res) => {
-  try {
-    const {
-      text,
-      csvText,
-      smiles,
-      name,
-      selectedModelIds,
-      includeChemblLookup,
-      dbSource,
-      dbTargetId,
-      dbTargetLabel,
-      dbMaxCompounds,
-      maxOchemCompounds,
-    } = req.body || {};
-
-    if (!text && !csvText && !smiles && !(dbSource && dbTargetId)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Provide SMILES text, CSV dataset text, single SMILES, or a database target.',
-      });
-    }
-
-    const job = startScreeningJob({
-      text,
-      csvText,
-      smiles,
-      name,
-      selectedModelIds: Array.isArray(selectedModelIds) ? selectedModelIds : undefined,
-      includeChemblLookup: includeChemblLookup !== false,
-      dbSource: dbSource ? (String(dbSource).toLowerCase() as CompoundDatabaseSource) : undefined,
-      dbTargetId: dbTargetId ? String(dbTargetId) : undefined,
-      dbTargetLabel: dbTargetLabel ? String(dbTargetLabel) : undefined,
-      dbMaxCompounds: dbMaxCompounds ? Number(dbMaxCompounds) : undefined,
-      maxOchemCompounds: maxOchemCompounds ? Number(maxOchemCompounds) : undefined,
-    });
-
-    res.json({ success: true, job });
+    const { smiles, molOrSdf, name } = req.body || {};
+    const result = await parseInputTo3DProfile({ smiles, molOrSdf, name });
+    res.json({ success: true, ...result });
   } catch (error: any) {
     res.status(400).json({
       success: false,
-      error: error.message || 'Failed to queue QSAR screening job.',
+      error: error?.message || 'Failed to parse input into 3D molecular structure.'
     });
   }
 });
 
-app.get('/api/qsar/jobs/:jobId', (req, res) => {
-  const status = getScreeningJobStatus(req.params.jobId);
-  if (!status) {
-    return res.status(404).json({ success: false, error: 'Screening job not found or expired.' });
-  }
-  res.json({ success: true, job: status });
-});
-
-app.delete('/api/qsar/jobs/:jobId', (req, res) => {
-  const cancelled = cancelScreeningJob(req.params.jobId);
-  res.json({ success: cancelled });
-});
-
-app.post('/api/qsar/analyze', async (req, res) => {
+// Endpoint: Validate edited 3D molecular graph (atoms + bonds) and refresh Molecular Profile
+app.post('/api/molecule/from-graph', async (req, res) => {
   try {
-    const { text, csvText, smiles, name, selectedModelIds, includeChemblLookup } = req.body || {};
-    if (!text && !csvText && !smiles) {
-      return res.status(400).json({
-        success: false,
-        error: 'Provide SMILES text, CSV dataset text, or a single SMILES structure.',
-      });
-    }
-
-    const result = await runQsarBatchAnalysis({
-      text,
-      csvText,
-      smiles,
-      name,
-      selectedModelIds: Array.isArray(selectedModelIds) ? selectedModelIds : undefined,
-      includeChemblLookup: includeChemblLookup !== false,
-      maxBatchLimit: 500,
-    });
-
-    res.json(result);
+    const { atoms, bonds, name } = req.body || {};
+    const profile = await analyzeEdited3DGraph({ atoms, bonds, name });
+    res.json({ success: true, profile });
   } catch (error: any) {
-    console.error('QSAR prediction error:', error);
     res.status(400).json({
       success: false,
-      error: error.message || 'QSAR prediction failed.',
+      error: error?.message || 'Invalid 3D molecular structure.'
+    });
+  }
+});
+
+// Endpoint: MMFF94s Force-Field 3D Geometry Optimization (Honest organic domain checking)
+app.post('/api/molecule/optimize', async (req, res) => {
+  try {
+    const { atoms, bonds, smiles, name } = req.body || {};
+    const profile = await optimize3DGeometryMMFF94({ atoms, bonds, smiles, name });
+    res.json({ success: true, profile });
+  } catch (error: any) {
+    res.status(400).json({
+      success: false,
+      error: error?.message || 'MMFF94s geometry optimization failed.'
     });
   }
 });

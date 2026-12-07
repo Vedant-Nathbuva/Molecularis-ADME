@@ -1,46 +1,45 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react';
-import { ChemicalEditor, ChemicalEditorHandle } from './components/ChemicalEditor';
+import { Molecular3DEditor, Molecular3DEditorHandle } from './components/Molecular3DEditor';
 import { ResultsReport } from './components/ResultsReport';
 import { LandingIntro } from './components/LandingIntro';
 import { ExplorationHub } from './components/ExplorationHub';
-import { QsarWorkspace } from './components/QsarWorkspace';
 import { MolecularBackdrop } from './components/MolecularBackdrop';
-import { MoleculeAnalysis, AnalysisResponse, CompoundPreset, ValidationReport } from './types';
 import {
-  Play,
-  AlertCircle,
-  Loader2,
+  MoleculeAnalysis,
+  AnalysisResponse,
+  CompoundPreset,
+  ValidationReport,
+  MolecularProfileData,
+} from './types';
+import {
   ChevronDown,
-  Trash2,
   X,
   ArrowRight,
   ArrowDown,
   ChevronRight,
-  Info
 } from 'lucide-react';
 
 const GLASS_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-type AppView = 'landing' | 'exploration' | 'adme' | 'qsar';
+type AppView = 'landing' | 'exploration' | 'adme';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<AppView>('landing');
   const showLanding = currentView !== 'adme';
-  const [workspaceScrollProgress, setWorkspaceScrollProgress] = useState<number>(0);
   const [activeSection, setActiveSection] = useState<'workspace' | 'results'>('workspace');
-  const [isMidTransition, setIsMidTransition] = useState<boolean>(false);
 
-  const chemicalEditorRef = useRef<ChemicalEditorHandle>(null);
+  const molecular3DEditorRef = useRef<Molecular3DEditorHandle>(null);
   const snapContainerRef = useRef<HTMLDivElement>(null);
   const editorSectionRef = useRef<HTMLElement>(null);
   const resultsSectionRef = useRef<HTMLElement>(null);
-  const lastSettledSectionRef = useRef<'workspace' | 'results'>('workspace');
-  const programmaticLockUntilRef = useRef<number>(0);
+  const activeSectionRef = useRef<'workspace' | 'results'>('workspace');
+  const workspaceScrollMotion = useMotionValue(0);
   const resultsScrollMotion = useMotionValue(0);
   const prefersReduced = useReducedMotion();
 
   const [smilesInput, setSmilesInput] = useState<string>('CC(=O)Oc1ccccc1C(=O)O Aspirin');
+  const [workspaceProfile, setWorkspaceProfile] = useState<MolecularProfileData | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [results, setResults] = useState<MoleculeAnalysis[] | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
@@ -54,10 +53,11 @@ export default function App() {
 
   useEffect(() => {
     if (showLanding) {
-      setWorkspaceScrollProgress(0);
-      setActiveSection('workspace');
-      setIsMidTransition(false);
-      lastSettledSectionRef.current = 'workspace';
+      workspaceScrollMotion.set(0);
+      if (activeSectionRef.current !== 'workspace') {
+        activeSectionRef.current = 'workspace';
+        setActiveSection('workspace');
+      }
       return;
     }
 
@@ -65,102 +65,58 @@ export default function App() {
     if (!container) return;
 
     let rafId = 0;
-    let settleTimerId = 0;
-
-    const getSection2Top = () => resultsSectionRef.current?.offsetTop ?? container.clientHeight;
-
-    const settleIfMidway = () => {
-      if (!results) {
-        setIsMidTransition(false);
-        return;
-      }
-      if (Date.now() < programmaticLockUntilRef.current) return;
-
-      const target2 = getSection2Top();
-      const st = container.scrollTop;
-      if (target2 <= 10) return;
-
-      if (st > 2 && st < target2 - 2) {
-        const startedAtWorkspace = lastSettledSectionRef.current === 'workspace';
-        const goToResults = startedAtWorkspace
-          ? st > target2 * 0.16
-          : st >= target2 * 0.84;
-
-        const targetTop = goToResults ? target2 : 0;
-        programmaticLockUntilRef.current = Date.now() + 450;
-        container.scrollTo({
-          top: targetTop,
-          behavior: prefersReduced ? 'auto' : 'smooth',
-        });
-      }
-    };
 
     const updateSnapScroll = () => {
-      if (settleTimerId) window.clearTimeout(settleTimerId);
-      settleTimerId = window.setTimeout(settleIfMidway, 140);
-
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
         const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
         const st = container.scrollTop;
-        const target2 = getSection2Top();
+        const target2 = resultsSectionRef.current?.offsetTop ?? container.clientHeight;
         const progress = Math.min(1, Math.max(0, st / maxScroll));
 
         if (!prefersReduced) {
-          setWorkspaceScrollProgress(progress);
+          workspaceScrollMotion.set(progress);
+          if (results && target2 > 0) {
+            const resultsRange = Math.max(1, maxScroll - target2);
+            resultsScrollMotion.set(Math.min(1, Math.max(0, (st - target2) / resultsRange)));
+          } else {
+            resultsScrollMotion.set(0);
+          }
         }
 
-        if (results && target2 > 10) {
-          const mid = st > 4 && st < target2 - 4;
-          setIsMidTransition(mid);
-          if (st <= 3) {
-            lastSettledSectionRef.current = 'workspace';
-          } else if (st >= target2 - 3) {
-            lastSettledSectionRef.current = 'results';
-          }
-          setActiveSection(st >= target2 * 0.45 ? 'results' : 'workspace');
-        } else {
-          setIsMidTransition(false);
-          lastSettledSectionRef.current = 'workspace';
-          setActiveSection('workspace');
+        const nextSection: 'workspace' | 'results' =
+          results && target2 > 10 && st >= Math.max(80, target2 - container.clientHeight * 0.45)
+            ? 'results'
+            : 'workspace';
+        if (nextSection !== activeSectionRef.current) {
+          activeSectionRef.current = nextSection;
+          setActiveSection(nextSection);
         }
       });
     };
 
-    const handleScrollEnd = () => {
-      if (settleTimerId) {
-        window.clearTimeout(settleTimerId);
-        settleTimerId = 0;
-      }
-      settleIfMidway();
-    };
-
     container.addEventListener('scroll', updateSnapScroll, { passive: true });
-    container.addEventListener('scrollend', handleScrollEnd, { passive: true });
     updateSnapScroll();
 
     return () => {
       container.removeEventListener('scroll', updateSnapScroll);
-      container.removeEventListener('scrollend', handleScrollEnd);
       if (rafId) window.cancelAnimationFrame(rafId);
-      if (settleTimerId) window.clearTimeout(settleTimerId);
     };
-  }, [showLanding, prefersReduced, results]);
+  }, [showLanding, prefersReduced, results, workspaceScrollMotion]);
 
-  const navigateTo = (view: AppView) => {
+  const navigateTo = useCallback((view: AppView) => {
     setCurrentView(view);
     if (view === 'adme') {
+      activeSectionRef.current = 'workspace';
       setActiveSection('workspace');
-      lastSettledSectionRef.current = 'workspace';
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
-  };
+  }, []);
 
-  const scrollToEditor = () => {
+  const scrollToEditor = useCallback(() => {
+    activeSectionRef.current = 'workspace';
     setActiveSection('workspace');
-    lastSettledSectionRef.current = 'workspace';
-    programmaticLockUntilRef.current = Date.now() + 550;
     if (snapContainerRef.current) {
       snapContainerRef.current.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
     } else if (editorSectionRef.current) {
@@ -169,13 +125,12 @@ export default function App() {
         block: 'start',
       });
     }
-  };
+  }, [prefersReduced]);
 
-  const scrollToResults = () => {
+  const scrollToResults = useCallback(() => {
     if (!results) return;
+    activeSectionRef.current = 'results';
     setActiveSection('results');
-    lastSettledSectionRef.current = 'results';
-    programmaticLockUntilRef.current = Date.now() + 550;
     if (snapContainerRef.current && resultsSectionRef.current) {
       snapContainerRef.current.scrollTo({
         top: resultsSectionRef.current.offsetTop,
@@ -187,59 +142,14 @@ export default function App() {
         block: 'start',
       });
     }
-  };
+  }, [results, prefersReduced]);
 
-  useEffect(() => {
-    if (showLanding) return;
-    const editorEl = editorSectionRef.current;
-    const resultsEl = resultsSectionRef.current;
-
-    const onWorkspaceWheel = (e: WheelEvent) => {
-      if (!results || e.ctrlKey || e.metaKey) return;
-      if (Date.now() < programmaticLockUntilRef.current) {
-        if (e.deltaY > 0) e.preventDefault();
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target && target.tagName === 'TEXTAREA' && target.scrollHeight > target.clientHeight + 2) {
-        return;
-      }
-      if (!editorEl) return;
-      const atBottom = editorEl.scrollTop + editorEl.clientHeight >= editorEl.scrollHeight - 2;
-      if (e.deltaY > 6 && atBottom && snapContainerRef.current && snapContainerRef.current.scrollTop < 6) {
-        e.preventDefault();
-        scrollToResults();
-      }
-    };
-
-    const onResultsWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) return;
-      if (Date.now() < programmaticLockUntilRef.current) {
-        if (e.deltaY < 0) e.preventDefault();
-        return;
-      }
-      if (!resultsEl) return;
-      if (e.deltaY < -6 && resultsEl.scrollTop <= 2 && snapContainerRef.current && snapContainerRef.current.scrollTop > 4) {
-        e.preventDefault();
-        scrollToEditor();
-      }
-    };
-
-    editorEl?.addEventListener('wheel', onWorkspaceWheel, { passive: false });
-    resultsEl?.addEventListener('wheel', onResultsWheel, { passive: false });
-
-    return () => {
-      editorEl?.removeEventListener('wheel', onWorkspaceWheel);
-      resultsEl?.removeEventListener('wheel', onResultsWheel);
-    };
-  }, [showLanding, results, prefersReduced]);
-
-  const handleResultsSectionScroll = (e: React.UIEvent<HTMLElement>) => {
-    if (prefersReduced) return;
-    const el = e.currentTarget;
-    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-    resultsScrollMotion.set(Math.min(1, Math.max(0, el.scrollTop / maxScroll)));
-  };
+  const handleCloseResults = useCallback(() => {
+    scrollToEditor();
+    setResults(null);
+    activeSectionRef.current = 'workspace';
+    setActiveSection('workspace');
+  }, [scrollToEditor]);
 
   // Available examples
   const examples: CompoundPreset[] = [
@@ -256,18 +166,30 @@ export default function App() {
     { name: 'Clinical Screening Library (5 Drugs)', smiles: 'CC(=O)Oc1ccccc1C(=O)O Aspirin\nCC(C)Cc1ccc(cc1)C(C)C(=O)O Ibuprofen\nCn1c(=O)c2c(ncn2C)n(C)c1=O Caffeine\nCN(C)C(=N)NC(=N)N Metformin\nCN1C(=O)CN=C(c2ccccc2)c2cc(Cl)ccc21 Diazepam', category: 'Diverse ADME Comparison', mw: 0 }
   ];
 
-  const handleTransferSmiles = (smiles: string) => {
+  const handleTransferSmiles = useCallback((smiles: string) => {
     if (!smiles) return;
     setSmilesInput(prev => {
       const trimmed = prev.trim();
       return trimmed ? `${trimmed}\n${smiles}` : smiles;
     });
-  };
+  }, []);
+
+  const handleImportBatchSmiles = useCallback((entries: Array<{ name: string; smiles: string }>) => {
+    if (!entries || entries.length === 0) return;
+    const text = entries.map((e) => `${e.smiles} ${e.name.replace(/\s+/g, '_')}`).join('\n');
+    setSmilesInput(text);
+  }, []);
 
   const handleFillExample = (example: CompoundPreset) => {
     setSmilesInput(example.smiles);
     setExampleDropdownOpen(false);
     setErrorMessages([]);
+    const firstLine = example.smiles.split(/\r?\n/)[0]?.trim() || '';
+    const firstSmiles = firstLine.split(/\s+/)[0] || '';
+    const firstName = firstLine.split(/\s+/).slice(1).join(' ') || example.name;
+    if (firstSmiles) {
+      molecular3DEditorRef.current?.loadSmiles(firstSmiles, firstName);
+    }
   };
 
   const handleClear = () => {
@@ -313,10 +235,10 @@ export default function App() {
     }
   };
 
-  const handleRunAnalysis = async () => {
-    const text = smilesInput.trim();
+  const handleRunAnalysis = async (overrideText?: string) => {
+    const text = (typeof overrideText === 'string' ? overrideText : smilesInput).trim();
     if (!text) {
-      setErrorMessages(['Please enter at least one valid SMILES string or draw a molecule first.']);
+      setErrorMessages(['Please enter at least one valid SMILES string or construct a 3D molecule first.']);
       return;
     }
 
@@ -348,8 +270,8 @@ export default function App() {
           if (resultsSectionRef.current) {
             resultsSectionRef.current.scrollTop = 0;
             resultsScrollMotion.set(0);
-            lastSettledSectionRef.current = 'results';
-            programmaticLockUntilRef.current = Date.now() + 550;
+            activeSectionRef.current = 'results';
+            setActiveSection('results');
             if (snapContainerRef.current) {
               snapContainerRef.current.scrollTo({
                 top: resultsSectionRef.current.offsetTop,
@@ -361,7 +283,6 @@ export default function App() {
                 block: 'start',
               });
             }
-            setActiveSection('results');
           }
         });
       });
@@ -400,26 +321,6 @@ export default function App() {
         >
           <ExplorationHub
             onSelectAdme={() => navigateTo('adme')}
-            onSelectQsar={() => navigateTo('qsar')}
-            onBackHome={() => navigateTo('landing')}
-          />
-        </motion.div>
-      </AnimatePresence>
-    );
-  }
-
-  if (currentView === 'qsar') {
-    return (
-      <AnimatePresence mode="wait">
-        <motion.div
-          key="qsar"
-          initial={prefersReduced ? false : { opacity: 0, y: 18, scale: 0.986 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={prefersReduced ? undefined : { opacity: 0, y: -12 }}
-          transition={{ duration: 0.36, ease: GLASS_EASE }}
-        >
-          <QsarWorkspace
-            onBackExploration={() => navigateTo('exploration')}
             onBackHome={() => navigateTo('landing')}
           />
         </motion.div>
@@ -435,13 +336,13 @@ export default function App() {
       transition={{ duration: 0.36, ease: GLASS_EASE }}
       className="relative h-dvh flex flex-col overflow-hidden text-[#0f2438] font-sans print-shell"
     >
-      <MolecularBackdrop variant="workspace" scrollProgress={workspaceScrollProgress} />
+      <MolecularBackdrop variant="workspace" scrollMotion={workspaceScrollMotion} />
 
       {/* Top Sticky Header */}
       <header className="no-print shrink-0 z-30 glass-header-bar border-b border-[#bedce5]">
         <div className="max-w-[1440px] mx-auto px-5 sm:px-7 h-14 flex items-center justify-between gap-4">
-          {/* Brand Title & Subtitle */}
-          <div className="flex items-baseline gap-3.5 min-w-0">
+          {/* Brand Title */}
+          <div className="flex items-baseline min-w-0">
             <button
               type="button"
               onClick={() => navigateTo('landing')}
@@ -450,9 +351,6 @@ export default function App() {
             >
               MOLECULARIS
             </button>
-            <span className="hidden md:inline text-[13px] text-[#4f6d80] font-normal truncate">
-              Molecular Informatics &amp; ADME Prediction
-            </span>
           </div>
 
           {/* Primary Navigation */}
@@ -507,66 +405,48 @@ export default function App() {
         </div>
       </header>
 
-      {/* Precision Vertical Scroll-Snap Stage Container */}
+      {/* Continuous Natural Scroll Stage Container */}
       <div
         ref={snapContainerRef}
-        className="relative z-10 flex-1 overflow-y-auto snap-y snap-mandatory print-scroll-reset"
+        className="relative z-10 flex-1 overflow-y-auto smooth-scroll-stage print-scroll-reset"
       >
         {/* SECTION 1: Molecular Workspace (Design, Draw and SMILES Interface) */}
         <section
           id="molecular-workspace"
           ref={editorSectionRef}
           aria-label="Molecular Workspace"
-          className="no-print h-full snap-start snap-always overflow-y-auto print-scroll-reset"
+          className="no-print min-h-full flex flex-col print-scroll-reset"
         >
-          <div className="min-h-full max-w-[1440px] w-full mx-auto px-5 sm:px-7 py-3 flex flex-col justify-between gap-2.5">
+          <div className="flex-1 max-w-[1440px] w-full mx-auto px-5 sm:px-7 py-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex flex-col flex-1 space-y-2.5">
-              {/* Concise Scope Notice */}
-              <motion.div
-                initial={prefersReduced ? false : { opacity: 0, y: 8, scale: 0.992 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.4, delay: 0.02, ease: GLASS_EASE }}
-                className="glass-scope-banner rounded-[14px] px-4 py-2.5 text-[12.5px] text-[#1e3d52] leading-[1.45] flex items-center gap-3"
-              >
-                <span className="w-6 h-6 rounded-full bg-[#0d7a7f] text-white flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(13,122,127,0.28)]" aria-hidden="true">
-                  <Info className="w-3.5 h-3.5" />
-                </span>
-                <div>
-                  <strong className="text-[#0c2235] font-semibold">Scope:</strong> Deterministic RDKit descriptors, peer-reviewed lipophilicity and solubility models, BOILED-Egg permeation profiles, applicability domain diagnostics, and computational provenance. Unavailable models are disclosed explicitly rather than approximated.
-                </div>
-              </motion.div>
-
               {/* Error Messages Banner */}
               {errorMessages.length > 0 && (
-                <div className="px-4 py-2.5 bg-rose-50/90 backdrop-blur-sm border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <strong className="block text-rose-900 font-semibold">Validation &amp; Calculation Notice</strong>
-                    {errorMessages.map((msg, idx) => (
-                      <p key={idx} className="text-[11px]">{msg}</p>
-                    ))}
-                  </div>
+                <div className="px-4 py-2.5 bg-rose-50/90 backdrop-blur-sm border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1">
+                  <strong className="block text-rose-900 font-semibold">Validation Notice</strong>
+                  {errorMessages.map((msg, idx) => (
+                    <p key={idx} className="text-[11.5px]">{msg}</p>
+                  ))}
                 </div>
               )}
 
-              {/* Input Section (Chemical Editor on Left, Circular Transfer Arrow in Center, SMILES List on Right) */}
-              <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3.5 lg:gap-5 items-stretch min-h-0">
-                {/* Option A: Chemical Structure Editor */}
+              {/* 3D Molecular Workspace (Left), Transfer Arrow (Center), Batch SMILES Screening List (Right) */}
+              <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[minmax(0,1.3fr)_auto_minmax(0,0.85fr)] gap-3.5 lg:gap-4 items-stretch min-h-0">
                 <motion.div
                   initial={prefersReduced ? false : { opacity: 0, y: 12, scale: 0.99 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ duration: 0.46, delay: 0.06, ease: GLASS_EASE }}
                   className="flex flex-col min-w-0"
                 >
-                  <ChemicalEditor
-                    ref={chemicalEditorRef}
+                  <Molecular3DEditor
+                    ref={molecular3DEditorRef}
                     onTransferSmiles={handleTransferSmiles}
-                    currentSmiles={smilesInput.trim().split(/\r?\n/)[0]?.split(/\s+/)[0]}
-                    isTransitioning={isMidTransition}
+                    onProfileChange={setWorkspaceProfile}
+                    onImportBatchSmiles={handleImportBatchSmiles}
+                    initialSmiles="CC(=O)Oc1ccccc1C(=O)O"
                   />
                 </motion.div>
 
-                {/* Relocated Transfer Button: Arrow inside a White Frosted Circle between both boxes */}
+                {/* Transfer Button: Arrow inside a White Frosted Circle */}
                 <motion.div
                   initial={prefersReduced ? false : { opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -575,49 +455,45 @@ export default function App() {
                 >
                   <button
                     type="button"
-                    onClick={() => chemicalEditorRef.current?.transferSmiles()}
+                    onClick={() => molecular3DEditorRef.current?.transferSmiles()}
                     className="w-11 h-11 rounded-full bg-gradient-to-b from-white to-[#edf8fa] backdrop-blur-md border border-[#b8dbe5] shadow-[0_6px_20px_-4px_rgba(14,72,88,0.22),inset_0_1px_0_rgba(255,255,255,0.98)] flex items-center justify-center text-[#0d7a7f] hover:bg-[#0d7a7f] hover:from-[#0d7a7f] hover:to-[#0a6368] hover:text-white hover:border-[#0d7a7f] hover:scale-105 active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d7a7f]"
-                    title="Transfer drawn structure to SMILES list"
-                    aria-label="Transfer drawn structure to SMILES list"
+                    title="Append active 3D molecule SMILES to batch list"
+                    aria-label="Append active 3D molecule SMILES to batch list"
                   >
                     <ChevronRight className="hidden lg:block w-5 h-5 stroke-[2.25]" />
                     <ArrowDown className="block lg:hidden w-4 h-4" />
                   </button>
                 </motion.div>
 
-                {/* Option B: Enter SMILES List */}
+                {/* Right Column: Batch SMILES Screening List */}
                 <motion.div
                   initial={prefersReduced ? false : { opacity: 0, y: 12, scale: 0.99 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ duration: 0.46, delay: 0.1, ease: GLASS_EASE }}
-                  className="glass-panel rounded-2xl overflow-hidden flex flex-col min-w-0"
+                  className="flex flex-col min-w-0"
                 >
-                  {/* Header matching ChemicalEditor header height & styling */}
-                  <div className="glass-toolbar flex items-center justify-between h-12 px-4 border-b border-[#c8e2ea] text-xs font-sans">
-                    <span className="font-bold text-[15px] text-[#0c2235] tracking-tight">Enter a list of SMILES</span>
-                    <button
-                      type="button"
-                      onClick={handleClear}
-                      className="glass-btn h-8 px-3.5 text-[12.5px] font-medium hover:text-rose-700 hover:border-rose-300/80 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-                      title="Clear SMILES list"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[#3e5c70]" />
-                      <span>Clear</span>
-                    </button>
-                  </div>
+                  <div className="glass-panel rounded-2xl overflow-hidden flex flex-col flex-1 min-w-0">
+                    <div className="glass-toolbar flex items-center justify-between h-12 px-4 border-b border-[#c8e2ea] text-xs font-sans">
+                      <span className="font-bold text-[15px] text-[#0c2235] tracking-tight">
+                        Batch SMILES Screening List
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClear}
+                        className="glass-btn h-7.5 px-3 text-[12px] font-medium hover:text-rose-700 hover:border-rose-300/80 rounded-lg cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
 
-                  {/* Textarea inside inset frosted container matching IMAGE 1 */}
-                  <div className="p-3.5 pb-2.5 flex-1 flex flex-col">
-                    <textarea
-                      value={smilesInput}
-                      onChange={(e) => setSmilesInput(e.target.value)}
-                      placeholder="CC(=O)Oc1ccccc1C(=O)O Aspirin&#10;CC(C)Cc1ccc(cc1)C(C)C(=O)O Ibuprofen&#10;Cn1c(=O)c2c(ncn2C)n(C)c1=O Caffeine"
-                      rows={9}
-                      className="w-full flex-1 min-h-[190px] p-4 font-mono text-[13px] border border-[#bedbe4] rounded-xl focus:border-[#0d7a7f] focus:ring-1 focus:ring-[#0d7a7f]/25 outline-none resize-none leading-relaxed text-[#0c2235] placeholder:text-[#7390a3] bg-white/95 shadow-[inset_0_1px_2px_rgba(14,68,86,0.04)]"
-                    />
-                    <div className="text-[11px] text-[#4e6d80] mt-2 flex items-center justify-between font-sans">
-                      <span>One SMILES entry per line (optional compound name after space).</span>
-                      <span className="font-medium text-[#1f3d52]">{smilesInput.split('\n').filter(l => l.trim()).length} line(s)</span>
+                    <div className="p-3.5 pb-3 flex-1 flex flex-col">
+                      <textarea
+                        value={smilesInput}
+                        onChange={(e) => setSmilesInput(e.target.value)}
+                        placeholder="CC(=O)Oc1ccccc1C(=O)O Aspirin&#10;CC(C)Cc1ccc(cc1)C(C)C(=O)O Ibuprofen&#10;Cn1c(=O)c2c(ncn2C)n(C)c1=O Caffeine"
+                        rows={10}
+                        className="w-full flex-1 min-h-[280px] p-3 font-sans text-[12.5px] border border-[#bedbe4] rounded-xl focus:border-[#0d7a7f] focus:ring-1 focus:ring-[#0d7a7f]/25 outline-none resize-none leading-relaxed text-[#0c2235] placeholder:text-[#7390a3] bg-white/95 shadow-[inset_0_1px_2px_rgba(14,68,86,0.04)]"
+                      />
                     </div>
                   </div>
                 </motion.div>
@@ -639,14 +515,13 @@ export default function App() {
                         onClick={scrollToResults}
                         className="glass-btn h-8.5 px-3.5 rounded-lg text-[12.5px] font-medium hover:text-[#0d7a7f] inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <span>View Analysis Results ({results.length})</span>
+                        <span>View Results ({results.length})</span>
                         <ArrowRight className="w-3.5 h-3.5 text-[#0d7a7f]" />
                       </button>
                     )}
                   </div>
 
                 <div className="flex items-center gap-2.5">
-                  {/* Fill with an example Dropdown */}
                   <div className="relative">
                     <button
                       type="button"
@@ -667,91 +542,44 @@ export default function App() {
                             className="w-full text-left px-3 py-1.5 hover:bg-[#eaf6f8] transition-colors flex flex-col cursor-pointer"
                           >
                             <span className="font-semibold text-[#0c2235]">{ex.name}</span>
-                            <span className="text-[10.5px] text-[#537083]">{ex.category}</span>
                           </button>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  {/* Run! Primary Button */}
                   <button
                     type="button"
-                    onClick={handleRunAnalysis}
+                    onClick={() => handleRunAnalysis()}
                     disabled={isAnalyzing}
-                    className="h-8.5 px-5 bg-[#0d7a7f] hover:bg-[#095e62] disabled:opacity-50 text-white text-[12.5px] font-semibold rounded-lg shadow-[0_4px_12px_rgba(13,122,127,0.24)] transition-all active:scale-[0.98] inline-flex items-center gap-2 cursor-pointer"
+                    className="h-8.5 px-5 bg-[#0d7a7f] hover:bg-[#095e62] disabled:opacity-50 text-white text-[12.5px] font-semibold rounded-lg shadow-[0_4px_12px_rgba(13,122,127,0.24)] transition-all active:scale-[0.98] cursor-pointer"
                   >
-                    {isAnalyzing ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Analyzing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Run Analysis</span>
-                      </>
-                    )}
+                    {isAnalyzing ? 'Analyzing...' : 'Run Analysis'}
                   </button>
                 </div>
               </div>
-
-              {!results && (
-                <footer className="pt-1 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#537083]">
-                  <div>
-                    <strong className="text-[#163246]">MOLECULARIS</strong> &copy; 2026 · Scientific ADME &amp; Physicochemical Analysis Platform
-                  </div>
-                  <div>
-                    RDKit WebAssembly &amp; Peer-Reviewed QSAR Models
-                  </div>
-                </footer>
-              )}
             </motion.div>
           </div>
         </section>
 
-        {/* SECTION 2: Complete Analysis Results Interface (Full Viewport Snap Stage) */}
+        {/* SECTION 2: Complete Analysis Results Interface */}
         {results && (
           <section
             id="analysis-results"
             ref={resultsSectionRef}
-            onScroll={handleResultsSectionScroll}
             aria-label="Analysis Results"
-            className="h-full snap-start snap-always overflow-y-auto print-scroll-reset border-t border-[#bfe0e8]"
+            className="min-h-full print-scroll-reset border-t border-[#bfe0e8]"
           >
-            <div className="min-h-full max-w-[1440px] w-full mx-auto px-5 sm:px-7 py-3.5 flex flex-col justify-between gap-4">
-              <div className="space-y-2.5">
-                {/* Understated Structural Section Header */}
-                <div className="no-print flex items-center gap-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4e6b7f] whitespace-nowrap">
-                    Analysis Results · {results.length} {results.length === 1 ? 'molecule' : 'molecules'}
-                  </span>
-                  <div className="h-px flex-1 bg-[#c9e1e8]" />
-                </div>
-
-                <ResultsReport
-                  molecules={results}
-                  selectedIndex={selectedIndex}
-                  onSelectIndex={setSelectedIndex}
-                  onClose={() => {
-                    scrollToEditor();
-                    setResults(null);
-                    setActiveSection('workspace');
-                  }}
-                  onScrollToEditor={scrollToEditor}
-                  scrollProgress={resultsScrollMotion}
-                />
-              </div>
-
-              {/* Quiet Attribution Footer inside Section 2 */}
-              <footer className="no-print pt-2 border-t border-[#cbe2e8] flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#537083]">
-                <div>
-                  <strong className="text-[#163246]">MOLECULARIS</strong> &copy; 2026 · Scientific ADME &amp; Physicochemical Analysis Platform
-                </div>
-                <div>
-                  RDKit WebAssembly &amp; Peer-Reviewed QSAR Models
-                </div>
-              </footer>
+            <div className="max-w-[1440px] w-full mx-auto px-5 sm:px-7 py-3.5 flex flex-col gap-4">
+              <ResultsReport
+                molecules={results}
+                selectedIndex={selectedIndex}
+                onSelectIndex={setSelectedIndex}
+                onClose={handleCloseResults}
+                onScrollToEditor={scrollToEditor}
+                scrollProgress={resultsScrollMotion}
+                activeWorkspaceProfile={workspaceProfile}
+              />
             </div>
           </section>
         )}
@@ -765,7 +593,7 @@ export default function App() {
               <div>
                 <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Automated Scientific Validation &amp; Regression Report</h2>
                 <p className="text-[12px] text-[#4e6d80] mt-0.5">
-                  Live backend execution verifying RDKit descriptors, published QSAR equations, stereochemistry, salts, inorganic domain checks, and SMARTS alerts.
+                  Live backend execution verifying RDKit descriptors, published ADME equations, stereochemistry, salts, inorganic domain checks, and SMARTS alerts.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -789,9 +617,8 @@ export default function App() {
             </div>
 
             {isValidating && (
-              <div className="py-12 flex flex-col items-center justify-center text-[#355064] gap-2 text-[12.5px]">
-                <Loader2 className="w-5 h-5 animate-spin text-[#0f767a]" />
-                <span>Executing {validationReport?.total_compounds || 22}-compound reference validation suite via RDKit WASM...</span>
+              <div className="py-12 flex items-center justify-center text-[#355064] text-[12.5px]">
+                <span>Executing {validationReport?.total_compounds || 22}-compound reference validation suite...</span>
               </div>
             )}
 
@@ -857,7 +684,7 @@ export default function App() {
                             {tc.passed ? 'PASS' : 'FAIL'} ({tc.checks.filter(c => c.passed).length}/{tc.checks.length})
                           </span>
                         </div>
-                        <div className="font-mono text-[11.5px] text-[#4e6b7f] mb-2 break-all">{tc.smiles}</div>
+                        <div className="font-sans text-[11.5px] text-[#4e6b7f] mb-2 break-all">{tc.smiles}</div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11.5px]">
                           {tc.checks.map((chk, idx) => (
                             <div key={idx} className="flex justify-between gap-2 px-2.5 py-1 bg-[#f2f9fb] border border-[#d4e7ec] rounded-md">
@@ -882,11 +709,8 @@ export default function App() {
       {activeModal === 'docs' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c2235]/35 backdrop-blur-sm p-4" onClick={() => setActiveModal(null)}>
           <div className="glass-panel-strong max-w-2xl w-full p-5 rounded-2xl max-h-[86vh] overflow-y-auto font-sans text-[12.5px] leading-relaxed text-[#2c475a]" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-start gap-3 pb-3 mb-4 border-b border-[#c8e2ea]">
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Documentation &amp; FAQ</h2>
-                <p className="text-[12px] text-[#4e6d80] mt-0.5">Input formatting, salt stripping, and model availability notes.</p>
-              </div>
+            <div className="flex justify-between items-center gap-3 pb-3 mb-4 border-b border-[#c8e2ea]">
+              <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Documentation &amp; FAQ</h2>
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
@@ -900,7 +724,7 @@ export default function App() {
               <div className="pb-3">
                 <h3 className="font-semibold tracking-tight text-[#0c2235] text-[13px] mb-1">What is MOLECULARIS?</h3>
                 <p>
-                  MOLECULARIS is a computational chemistry and pharmacokinetics evaluation platform built on official RDKit WebAssembly descriptors and transparent, peer-reviewed empirical QSAR equations. It computes physicochemical properties, consensus lipophilicity, aqueous solubility, BOILED-Egg permeation profiles, drug-likeness rules, applicability domain checks, and medicinal chemistry alerts.
+                  MOLECULARIS is a computational chemistry and pharmacokinetics evaluation platform built on official RDKit WebAssembly descriptors and peer-reviewed empirical ADME equations. It computes physicochemical properties, consensus lipophilicity, aqueous solubility, BOILED-Egg permeation profiles, drug-likeness rules, applicability domain checks, and medicinal chemistry alerts.
                 </p>
               </div>
               <div className="py-3">
@@ -924,11 +748,8 @@ export default function App() {
       {activeModal === 'models' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c2235]/35 backdrop-blur-sm p-4" onClick={() => setActiveModal(null)}>
           <div className="glass-panel-strong max-w-2xl w-full p-5 rounded-2xl max-h-[86vh] overflow-y-auto font-sans text-[12.5px] leading-relaxed text-[#2c475a]" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-start gap-3 pb-3 mb-4 border-b border-[#c8e2ea]">
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Prediction Models &amp; Methodologies</h2>
-                <p className="text-[12px] text-[#4e6d80] mt-0.5">Mathematical and cheminformatics basis of all reported descriptors.</p>
-              </div>
+            <div className="flex justify-between items-center gap-3 pb-3 mb-4 border-b border-[#c8e2ea]">
+              <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Prediction Models &amp; Methodologies</h2>
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
@@ -957,11 +778,20 @@ export default function App() {
                   Passive gastrointestinal absorption (HIA white ellipse) and brain access (BBB yolk ellipse) share identical WLOGP/TPSA ellipse math between backend classification and SVG plotting. P-gp efflux uses Didziapetris Rule of 4, Skin permeation uses Potts &amp; Guy (converted to cm/s), and CYP450 isoforms provide rule-based pharmacophore risk profiling.
                 </p>
               </div>
-              <div className="pt-3">
-                <h3 className="font-semibold tracking-tight text-[#0c2235] text-[13px] mb-1">4. Drug-likeness &amp; Applicability Domain</h3>
-                <p>
-                  Lipinski (allowing at most 1 violation), Ghose (including 20–70 total atom count bounds), Veber, Egan, Muegge (including Carbons &gt; 4 and Heteroatoms &gt; 1), and Martin Abbott Bioavailability Score (including anionic TPSA tiers 0.85 / 0.56 / 0.11). Compounds containing metals, radicals, permanent charges, or extreme MW trigger explicit applicability domain notices.
-                </p>
+              <div className="pt-3 flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="font-semibold tracking-tight text-[#0c2235] text-[13px] mb-1">4. Drug-likeness &amp; Applicability Domain</h3>
+                  <p>
+                    Lipinski (allowing at most 1 violation), Ghose (including 20–70 total atom count bounds), Veber, Egan, Muegge (including Carbons &gt; 4 and Heteroatoms &gt; 1), and Martin Abbott Bioavailability Score (including anionic TPSA tiers 0.85 / 0.56 / 0.11). Compounds containing metals, radicals, permanent charges, or extreme MW trigger explicit applicability domain notices.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenValidation}
+                  className="glass-btn-teal h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer"
+                >
+                  Open Automated Validation Report
+                </button>
               </div>
             </div>
           </div>
@@ -972,11 +802,8 @@ export default function App() {
       {activeModal === 'citing' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c2235]/35 backdrop-blur-sm p-4" onClick={() => setActiveModal(null)}>
           <div className="glass-panel-strong max-w-2xl w-full p-5 rounded-2xl max-h-[86vh] overflow-y-auto font-sans text-[12.5px] leading-relaxed text-[#2c475a]" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-start gap-3 pb-3 mb-4 border-b border-[#c8e2ea]">
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Literature References &amp; Citing</h2>
-                <p className="text-[12px] text-[#4e6d80] mt-0.5">Primary peer-reviewed publications implemented by MOLECULARIS.</p>
-              </div>
+            <div className="flex justify-between items-center gap-3 pb-3 mb-4 border-b border-[#c8e2ea]">
+              <h2 className="text-[15.5px] font-bold text-[#0c2235] tracking-tight">Literature References &amp; Citing</h2>
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
